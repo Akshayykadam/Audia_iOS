@@ -1,12 +1,12 @@
 # Audia
 
-### Your music. Your way. No interruptions.
+### Your music & podcasts. Your way. No interruptions.
 
-**Audia** is a high-performance, open-source Music client for iOS, built with SwiftUI and powered by MPVKit.
+**Audia** is a free, open-source music and podcast app for iPhone.
 
-Designed for people who love music and care about the listening experience. Audia brings together a beautiful interface, powerful playback controls, seamless library synchronization, and a feature-packed audio engine — all in one place.
+Designed for people who love listening without distractions, Audia brings together a clean, modern look, smooth playback, a dedicated podcast player, offline downloads, and effortless library syncing — all in one place.
 
-No unnecessary clutter. No annoying ads. Just you and your music.
+No unnecessary clutter. No annoying ads. Just you and what you love listening to.
 
 
 ---
@@ -28,110 +28,110 @@ A little preview of what your music experience looks like.
 
 ---
 
-## ✨ What Makes Audia Different?
+## What Makes Audia Different?
 
-Not just another music player. Audia packs a lot under the hood.
+Not just another music player. Audia is packed with thoughtful features built for everyday listening.
 
 ### Playback That Just Feels Right
 
-Your music deserves more than basic playback controls.
+Your music deserves more than basic play and pause buttons.
 
-- **Ad-Free Streaming** — Enjoy music and videos without commercial interruptions.
-- **MPVKit Audio Engine** — Powered by libmpv for reliable, low-latency playback.
-- **Background Playback** — Keep the music going with full Lock Screen, Control Center, Live Activity, and Dynamic Island integration.
-- **Synchronized Lyrics & Translation** — Apple Music-style in-place lyrics with tap-to-seek, live translation toggle (persisted across sessions), and an adaptive ambient artwork background.
-- **10-Band Equalizer & Per-Output Profiles** — Shape your sound with ±12 dB controls, preamp gain, 23 built-in presets, custom user presets, and automatic per-output profiles for Speaker, Headphones, and Bluetooth devices inside a Liquid Glass sheet.
-- **Spatial Audio Modes** — Enhance your soundstage with `Natural`, `Wide`, `3D`, and `Concert` spatial audio modes powered by mpv audio filters.
-- **SyncPlay (Group Listening)** — Listen together in real time over local or remote networks with QR code room sharing, time synchronization, and automatic drift correction.
-- **Audio Normalization** — Consistent volume using EBU R128 loudness normalization.
-- **Gapless Playback** — Move between tracks without missing a beat.
-- **In-App Volume Control** — Adjust volume right from the player.
-- **Immersive Full Player & Gestures** — Full-bleed artwork background, swipe album artwork to skip tracks, drag down anywhere to smoothly minimize the player, and feel tactile haptics on playback controls and scrubbing.
+- **Ad-Free Streaming** — Enjoy songs, music videos, and podcasts without commercial interruptions.
+- **High-Quality Sound** — Smooth, reliable playback, with automatic support for higher-quality streams when signed in with a YouTube Music Premium account.
+- **Background Playback** — Keep listening with full Lock Screen, Control Center, Live Activity, and Dynamic Island controls.
+- **Synced Lyrics & Pronunciation** — Apple Music-style synced lyrics where you can tap any line to jump right to it, complete with an adaptive glowing artwork background and automatic pronunciation guides under non-English lyrics so you can sing along easily.
+- **Equalizer & Device Profiles** — Customize your sound with a 10-band equalizer, volume boost, 23 built-in presets, custom presets, and separate saved sound profiles for your iPhone Speaker, Headphones, and Bluetooth devices—with automatic balancing so boosted bass or treble stays clear and distortion-free.
+- **Spatial Audio Modes** — Give your music a wider, more immersive feel with **Natural**, **Wide**, **3D**, and **Concert** modes.
+- **Listen Together** — Listen in sync with friends over local Wi-Fi or the internet using quick QR code room invites and automatic playback syncing.
+- **Consistent Volume** — Automatically balances volume differences between tracks so quiet and loud songs sound even.
+- **Gapless Playback** — Move smoothly from one song to the next without awkward pauses.
+- **In-App Volume Control** — Adjust your volume right inside the player.
+- **Immersive Full Player & Gestures** — Full-screen artwork background, swipe artwork left or right to skip tracks, drag down to minimize the player, and gentle vibration feedback on controls.
+
+### Podcasts, Built Right In
+
+A complete podcast experience that stays neatly separated from your music.
+
+- **Dedicated Podcasts Tab** — Search for shows and episodes, browse recommendations, and subscribe to your favorites.
+- **Continue Listening** — Jump right back into unfinished episodes and see how much time is left.
+- **Made-for-Podcasts Player** — Includes its own mini player and full-screen player with **15-second rewind**, **30-second skip forward**, **playback speed options** (0.8x to 2.0x), a **sleep timer**, **episode show notes**, and an **Episode Queue**.
+- **Clean Separation from Music** — Podcast episodes and shows stay out of your Music Home feed, Music History, Liked Songs, Top Songs, and Music Downloads.
 
 ### Music Is Better When You Can See It
 
 Sometimes you want to listen. Sometimes you want to watch.
 
-- **Music Videos** — Switch between audio and high-quality video whenever you like.
-- **Metal Rendering** — Hardware-accelerated video rendering with automatic aspect ratio handling.
-- **Audio-Only Mode** — Skip video playback to save battery and mobile data.
+- **Music Videos** — Switch seamlessly between audio and video whenever a video is available.
+- **Sharp Video Playback** — Smooth music video playback that automatically fits your screen.
+- **Audio-Only Mode** — Turn off video playback to save battery and mobile data.
 
 ### Bring Your Playlists Along
 
-Switching music platforms shouldn't mean starting your library from scratch.
+Switching music apps shouldn't mean starting your library from scratch.
 
-- **Spotify Import** — Bring your public Spotify playlists into Audia.
+- **Spotify Import** — Bring your public Spotify playlists straight into Audia.
 - **YouTube Music Import** — Import playlists directly using their links.
-- **No API Keys Needed** — Import Spotify playlists containing up to 100 tracks without additional setup.
-- **Optional Spotify API** — Configure your own API credentials for larger playlists.
-- **Smart Track Matching** — Match songs using ISRC, title, and artist information, backed by local caching.
+- **No Setup Needed for Most Playlists** — Import Spotify playlists with up to 100 tracks without needing extra credentials.
+- **Support for Larger Playlists** — Optionally add your own Spotify login credentials in Settings to import playlists larger than 100 tracks.
+- **Smart Song Matching** — Automatically matches each track by song title, artist, and details.
 
-Just paste a playlist link. Let Audia do the matching.
+Just paste a playlist link and let Audia do the rest.
 
 ### Your Queue, Your Rules
 
-Keep your listening experience exactly how you like it.
+Keep your listening order exactly how you like it.
 
-- **Persistent Queue** — Your queue, shuffle, repeat all, and repeat one preferences are saved automatically.
-- **Autoplay** — Discover similar tracks when your queue runs out.
-- **Queue Management** — Reorder, add, clear, or remove upcoming tracks with ease.
+- **Persistent Queue** — Your **Playing Next** queue, shuffle, repeat all, and repeat one choices are saved automatically.
+- **Autoplay** — Automatically keeps playing similar songs when your queue ends.
+- **Easy Queue Controls** — Reorder, add, clear, or remove upcoming songs, add queued songs directly to a playlist, or swipe down on the header to close the queue.
 
-### Your Music Goes Offline
+### Your Music & Podcasts Go Offline
 
 Internet connection? Optional.
 
-- **Offline Playback** — Download individual tracks, full playlists in one tap, and podcast episodes for listening anywhere.
-- **Live Progress & Cancel** — Track per-song and playlist-wide download progress with instant stop/cancel controls.
-- **Automatic Downloads** — Automatically download liked songs and new podcast episodes.
-- **Wi-Fi Only Downloads** — Avoid unwanted mobile data usage.
-- **Storage Management** — Monitor and manage downloaded content from Settings.
+- **Offline Playback** — Download individual songs, full playlists in one tap, and podcast episodes for listening anywhere—saved in full original audio quality.
+- **Live Progress & Cancel** — Watch download progress per song or across a whole playlist, with instant stop and cancel controls.
+- **Automatic Downloads** — Automatically download songs you like and new podcast episodes.
+- **Wi-Fi Only Downloads** — Save mobile data by downloading only on Wi-Fi.
+- **Storage Management** — Check and manage your downloaded files from Settings.
 
 ### Your Library, Always in Sync
 
-Your music collection deserves a proper home.
+Your collection deserves a proper home.
 
-- **YouTube Music Sync** — Sync playlists, albums, artists, podcasts, and liked songs.
-- **Smart Playlists** — Liked Songs, Listening History, Offline Downloads, and My Top 50.
-- **Custom Playlists** — Create and manage your own playlists with optional cloud sync.
-- **Podcast Support** — Browse podcasts and keep track of episode progress.
+- **YouTube Music Sync** — Sync your playlists, albums, artists, podcasts, and liked songs.
+- **Smart Collections** — Liked Songs, Listening History, Downloads, My Top 50, and Podcasts.
+- **Custom Playlists** — Create and organize your own playlists with optional cloud sync.
 
 ### Find Your Next Favorite Track
 
 There's always something new to discover.
 
-- **Personalized Home** — Quick Picks, mood-based recommendations, and curated collections.
-- **Explore** — Discover new releases, charts, genres, and mood stations.
-- **Live Search** — Instant suggestions with filters for songs, albums, artists, playlists, and podcasts.
-- **Smart Link Detection** — Automatically recognize Spotify and YouTube Music links for quick importing.
+- **Personalized Home** — Features a soft top color glow matched to the current song, Quick Picks, activity and mood filter chips, snap-scrolling carousels, and clean square album covers.
+- **Live Search & Moods** — Instant search across songs, albums, artists, playlists, and podcasts, recent search history, plus a built-in **Moods & Genres** browser right inside Search.
+- **Smart Link Detection** — Automatically spots copied Spotify and YouTube Music links for quick importing.
 
 ### A Player That Feels Like Home
 
 Because the little details matter.
 
-- **iOS 26 Liquid Glass Design** — Floating Liquid Glass headers, capsule tab bar, mini-player, and translucent sheets tailored for both **Light** and **Dark** Mode.
-- **Home & Lock Screen Widgets** — Interactive **Now Playing** (Small full-bleed & Medium with Play/Pause/Skip and live scrubber) and **Recently Played** (Small, Medium, Large) widgets supporting Default, Dark, Clear, and Tinted Home Screen styles.
-- **Safari & Share Sheet Extensions** — Open YouTube and YouTube Music links directly in Audia from Safari or the iOS Share Sheet.
-- **Native Audia Links & Deep Linking** — Optionally share native `audia-music.vercel.app` links and open songs, albums, playlists, artists, and SyncPlay rooms directly in the app.
-- **Satoshi Typography** — Modern, clean typography throughout the app.
-- **Player Backgrounds** — Choose artwork-based ambient glow effects or a clean, solid background.
-- **Regional Controls** — Choose from 14 content regions and manage explicit content filtering.
+- **Modern Glass Design** — Floating frosted-glass headers, tab bar, mini-player, and sheets tailored for both **Light** and **Dark** Mode.
+- **Home & Lock Screen Widgets** — Interactive **Now Playing** and **Recently Played** widgets with album artwork in multiple sizes and styles.
+- **Open Links from Anywhere** — Open YouTube and YouTube Music links directly in Audia from Safari or the iOS Share menu.
+- **Audia Link Sharing** — Optionally share Audia web links that open songs, albums, playlists, artists, and Listen Together rooms directly in the app.
+- **Player Backgrounds** — Choose between an artwork-inspired ambient glow or a clean solid background.
+- **Region & Content Controls** — Pick from 14 content regions and choose whether to hide explicit songs.
 
 ### Your Privacy Matters
 
 Your music is personal. Your listening experience should be too.
 
-- **No Login Required** — Get started without creating an account.
-- **No Ads or Tracking** — No advertising, trackers, or third-party analytics.
-- **Local History Controls** — Independently enable or disable search and playback history.
-- **Privacy First** — Enjoy your music without unnecessary data collection.
+- **No Login Required** — Start listening right away without creating or signing into an account.
+- **No Ads or Tracking** — Zero ads, trackers, or third-party analytics.
+- **History Controls** — Turn search history and listening history on or off independently.
+- **Privacy First** — Enjoy your music and podcasts without unnecessary data collection.
 
 ---
-
-## 🚀 Getting Started
-
-Ready to give Audia a spin?
-
-Audia can be installed on compatible iOS devices using your preferred sideloading method.
 
 ### Installation Options
 
@@ -141,7 +141,7 @@ Audia can be installed on compatible iOS devices using your preferred sideloadin
 | **SideStore** | Sideload apps directly from your device |
 | **Feather** | Manage and install signed IPA packages |
 
-### 📦 Add Audia as a Source
+### Add Audia as a Source
 
 Copy the source URL below and add it to your sideloading manager.
 
@@ -152,53 +152,6 @@ https://raw.githubusercontent.com/Akshayykadam/Audia_iOS/main/altstore.json
 Prefer downloading manually?
 
 Head over to [**GitHub Releases**](https://github.com/Akshayykadam/Audia_iOS/releases) and grab the latest `.ipa` file.
-
----
-
-## 🛠️ Build It Yourself
-
-Want to explore the code, customize Audia, or build your own version? You're welcome to.
-
-### Requirements
-
-- macOS with **Xcode 26.0 or later**
-- **iOS 26.2+** deployment target
-- Xcode Command Line Tools
-
-Install the command line tools if you haven't already:
-
-```bash
-xcode-select --install
-```
-
-### Clone the Repository
-
-```bash
-git clone https://github.com/Akshayykadam/Audia_iOS.git
-
-cd Audia_iOS
-```
-
-### Build with Xcode
-
-```bash
-xcodebuild -scheme Audia \
-  -destination 'generic/platform=iOS Simulator' build
-```
-
-### Build an IPA
-
-Want to package your own build?
-
-```bash
-./build_ipa.sh
-```
-
-Your resulting unsigned IPA will be available at:
-
-```text
-build/Audia.ipa
-```
 
 ---
 
