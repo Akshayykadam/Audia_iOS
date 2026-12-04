@@ -15,16 +15,10 @@ No unnecessary clutter. No annoying ads. Just you and what you love listening to
 
 A little preview of what your music experience looks like.
 
-<p align="center">
-  <img src="App%20UI%20Screenshots/Screenshot%20iPhone%2017%20Pro%2027-11-2026%20at%207.04.34%E2%80%AFPM.png" width="28%" />
-  <img src="App%20UI%20Screenshots/Screenshot%20iPhone%2017%20Pro%2027-11-2026%20at%207.04.39%E2%80%AFPM.png" width="28%" />
-  <img src="App%20UI%20Screenshots/Screenshot%20iPhone%2017%20Pro%2027-11-2026%20at%207.04.50%E2%80%AFPM.png" width="28%" />
+<p align="left">
+  <img width="540" height="720" alt="photo-collage png" src="https://github.com/user-attachments/assets/cd48e878-6c21-4cbc-8bd1-4ed9307b6db0" />
 </p>
-<p align="center">
-  <img src="App%20UI%20Screenshots/Screenshot%20iPhone%2017%20Pro%2027-11-2026%20at%207.05.13%E2%80%AFPM.png" width="28%" />
-  <img src="App%20UI%20Screenshots/Screenshot%20iPhone%2017%20Pro%2027-11-2026%20at%207.05.19%E2%80%AFPM.png" width="28%" />
-  <img src="App%20UI%20Screenshots/Screenshot%20iPhone%2017%20Pro%2027-11-2026%20at%207.05.36%E2%80%AFPM.png" width="28%" />
-</p>
+
 
 ---
 
