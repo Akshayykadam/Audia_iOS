@@ -131,6 +131,33 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Button {
+                        Haptics.light()
+                        SyncPlayManager.shared.isModalPresented = true
+                    } label: {
+                        HStack {
+                            SettingsIconLabel(title: "Listen Together", icon: "person.2.wave.2.fill")
+                            Spacer()
+                            if let session = SyncPlayManager.shared.session {
+                                Text("Active (\(session.participants.count))")
+                                    .font(.satoshi(size: 14, weight: .semibold))
+                                    .foregroundStyle(.green)
+                            } else {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(AudiaTheme.textMuted)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                } header: {
+                    sectionHeader("Listen Together")
+                } footer: {
+                    sectionFooter("Host or join a synchronized listening session over Cloud or Local Wi-Fi.")
+                }
+
+                Section {
                     SettingsPickerRow("Audio Quality", icon: "waveform", selection: $settings.audioQuality)
                     SettingsToggleRow("Audio Normalization", icon: "speaker.wave.2", isOn: $settings.audioNormalization)
                     SettingsToggleRow("Gapless Playback", icon: "arrow.right.arrow.left", isOn: $settings.gaplessPlayback)
@@ -195,6 +222,41 @@ struct SettingsView: View {
                     sectionHeader("Sharing & Links")
                 } footer: {
                     sectionFooter("When Share Audia Links is enabled, sharing sends Audia links that open in Audia on iOS and Android instead of YouTube Music links. Downloaded songs still share as audio files.")
+                }
+
+                Section {
+                    if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
+                        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
+                        HStack {
+                            Label {
+                                Text("App Version")
+                                    .font(.satoshi(size: 16, weight: .medium))
+                            } icon: {
+                                Image(systemName: "info.circle.fill")
+                                    .foregroundStyle(AudiaTheme.textSecondary)
+                            }
+                            Spacer()
+                            Text(build.map { "\(version) (\($0))" } ?? version)
+                                .font(.satoshi(size: 15, weight: .medium))
+                                .foregroundStyle(AudiaTheme.textSecondary)
+                        }
+                    }
+
+                    HStack {
+                        Label {
+                            Text("Developer")
+                                .font(.satoshi(size: 16, weight: .medium))
+                        } icon: {
+                            Image(systemName: "person.fill")
+                                .foregroundStyle(AudiaTheme.textSecondary)
+                        }
+                        Spacer()
+                        Text("Akshay Kadam")
+                            .font(.satoshi(size: 15, weight: .medium))
+                            .foregroundStyle(AudiaTheme.textSecondary)
+                    }
+                } header: {
+                    sectionHeader("About")
                 }
             }
             .scrollContentBackground(.hidden)

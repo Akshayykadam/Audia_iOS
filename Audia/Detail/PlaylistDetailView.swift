@@ -975,7 +975,7 @@ struct PlaylistDetailView: View {
 
     @ViewBuilder
     private func songList(for playlist: PlaylistDetailInfo) -> some View {
-        ForEach(Array(playlist.songs.enumerated()), id: \.element.videoId) { index, song in
+        ForEach(Array(playlist.songs.enumerated()), id: \.offset) { index, song in
             SongRowView(
                 song: song,
                 showDownloadButton: true,

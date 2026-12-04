@@ -198,10 +198,14 @@ struct SongRowView: View {
 
     @State private var durations = DurationResolver()
     @State private var showPlaylistPicker = false
+    private let artworkStore = AlbumArtworkStore.shared
 
     var body: some View {
         HStack(spacing: 14) {
-            AsyncImageView(url: song.thumbnailUrl, targetSize: CGSize(width: artSize, height: artSize))
+            AsyncImageView(
+                url: artworkStore.resolvedURL(for: song),
+                targetSize: CGSize(width: artSize, height: artSize)
+            )
                 .frame(width: artSize, height: artSize)
                 .clipShape(RoundedRectangle(cornerRadius: artRadius, style: .continuous))
 
@@ -268,6 +272,7 @@ struct SongRowView: View {
             AddSongToPlaylistSheet(song: song)
         }
         .task(id: song.videoId) {
+            artworkStore.resolveIfNeeded(for: song.thumbnailUrl, song: song)
             if song.duration <= 0 {
                 await durations.resolve(videoId: song.videoId, knownDuration: song.duration)
             }

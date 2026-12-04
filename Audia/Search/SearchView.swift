@@ -17,6 +17,7 @@ struct SearchView: View {
     @State private var pendingRoute: DetailRoute?
     @State private var showImportDialog = false
     @State private var importLink = ""
+    @State private var showAllRecentSearches = false
 
     var body: some View {
         if isPushed {
@@ -69,12 +70,11 @@ struct SearchView: View {
         }
         .onAppear {
             viewModel.loadSearchHistory()
+            viewModel.loadIdleContent()
             if isPushed {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                     fieldFocused = true
                 }
-            } else {
-                focusIfSearchTab()
             }
         }
         .onChange(of: router.selectedTabIndex) { _, _ in
@@ -209,16 +209,9 @@ struct SearchView: View {
         .buttonStyle(.plain)
     }
 
-    /// Focuses the field (raising the keyboard) whenever the Search tab
-    /// becomes active, slightly deferred so the tab transition stays smooth.
+    /// Dismisses keyboard focus when leaving the Search tab.
     private func focusIfSearchTab() {
-        if AppRouter.shared.selectedTabIndex == 1 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                if AppRouter.shared.selectedTabIndex == 1 {
-                    fieldFocused = true
-                }
-            }
-        } else if fieldFocused {
+        if AppRouter.shared.selectedTabIndex != 1 && fieldFocused {
             fieldFocused = false
         }
     }
@@ -229,11 +222,7 @@ struct SearchView: View {
     private var content: some View {
         switch viewModel.phase {
         case .idle:
-            if viewModel.searchHistory.isEmpty {
-                noRecentSearchesView
-            } else {
-                searchHistoryView
-            }
+            idleBrowseView
         case .suggestions:
             suggestionsView
         case .loading:
@@ -382,36 +371,86 @@ struct SearchView: View {
         }
     }
 
-    private var searchHistoryView: some View {
+    private var idleBrowseView: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text("Recently searched")
-                        .font(.satoshi(.headline))
-                        .foregroundColor(.primary)
-                    Spacer()
-                    Button("Clear") {
-                        viewModel.clearSearchHistory()
-                    }
-                    .font(.satoshi(.subheadline))
-                    .foregroundColor(settings.accentColor)
+            LazyVStack(alignment: .leading, spacing: 14) {
+                if !viewModel.searchHistory.isEmpty {
+                    recentSearchChipsSection
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
 
-                ForEach(viewModel.searchHistory, id: \.query) { entry in
+                if !viewModel.moods.isEmpty {
+                    moodsBrowseSection
+                } else if viewModel.isLoadingIdleBrowse {
+                    HStack {
+                        Spacer()
+                        ProgressView()
+                            .tint(AudiaTheme.textSecondary)
+                            .padding(.vertical, 24)
+                        Spacer()
+                    }
+                }
+            }
+            .padding(.top, 4)
+            .appBottomClearance(isRootTab: !isPushed)
+        }
+        .scrollIndicators(.automatic)
+        .scrollDismissesKeyboard(.immediately)
+        .miniPlayerTracksScroll()
+    }
+
+    private var recentSearchChipsSection: some View {
+        let visibleHistory = showAllRecentSearches
+            ? viewModel.searchHistory
+            : Array(viewModel.searchHistory.prefix(3))
+
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 12) {
+                Text("Recently searched")
+                    .font(.satoshi(size: 18, weight: .bold))
+                    .foregroundStyle(AudiaTheme.textPrimary)
+
+                Spacer()
+
+                if viewModel.searchHistory.count > 3 {
+                    Button(showAllRecentSearches ? "Show Less" : "See All") {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                            showAllRecentSearches.toggle()
+                        }
+                    }
+                    .font(.satoshi(size: 14, weight: .semibold))
+                    .foregroundStyle(AudiaTheme.textSecondary)
+                }
+
+                Button("Clear") {
+                    viewModel.clearSearchHistory()
+                }
+                .font(.satoshi(size: 14, weight: .semibold))
+                .foregroundStyle(settings.accentColor)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 4)
+
+            VStack(spacing: 0) {
+                ForEach(visibleHistory, id: \.query) { entry in
                     Button {
+                        Haptics.selection()
                         submit(entry.query)
                     } label: {
-                        HStack {
+                        HStack(spacing: 12) {
                             Image(systemName: "clock.arrow.trianglehead.counterclockwise.rotate.90")
-                                .foregroundColor(settings.accentColor)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(settings.accentColor)
                             Text(entry.query)
-                                .foregroundColor(.primary)
+                                .font(.satoshi(.body))
+                                .foregroundStyle(AudiaTheme.textPrimary)
+                                .lineLimit(1)
                             Spacer()
+                            Image(systemName: "arrow.up.backward")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(AudiaTheme.textSecondary)
                         }
                         .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
+                        .padding(.vertical, 10)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -423,15 +462,59 @@ struct SearchView: View {
                         }
                     }
 
-                    Divider()
-                        .padding(.leading, 16)
+                    if entry.query != visibleHistory.last?.query {
+                        Divider()
+                            .padding(.leading, 44)
+                    }
                 }
             }
-            .appBottomClearance(isRootTab: true)
         }
-        .scrollIndicators(.automatic)
-        .scrollDismissesKeyboard(.immediately)
-        .miniPlayerTracksScroll()
+    }
+
+    private var moodsBrowseSection: some View {
+        let columns = [
+            GridItem(.flexible(), spacing: 10),
+            GridItem(.flexible(), spacing: 10)
+        ]
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center) {
+                Text("Browse Moods & Genres")
+                    .font(.satoshi(size: 18.5, weight: .bold))
+                    .foregroundStyle(AudiaTheme.textPrimary)
+
+                Spacer()
+
+                if viewModel.moods.count > 12 {
+                    Button {
+                        Haptics.light()
+                        AppRouter.shared.open(.allMoods(viewModel.moods))
+                    } label: {
+                        Text("See All")
+                            .font(.satoshi(size: 13.5, weight: .semibold))
+                            .foregroundStyle(AudiaTheme.textSecondary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(AudiaTheme.surfaceVariant, in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(BouncyScaleButtonStyle(scale: 0.94))
+                }
+            }
+            .padding(.horizontal, 16)
+
+            LazyVGrid(columns: columns, spacing: 10) {
+                ForEach(viewModel.moods.prefix(12)) { mood in
+                    Button {
+                        AppRouter.shared.open(.mood(mood))
+                    } label: {
+                        MoodCardView(mood: mood, thumbnailUrl: viewModel.moodThumbnails[mood.id])
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(SpringPressButtonStyle())
+                }
+            }
+            .padding(.horizontal, 16)
+        }
     }
 
     private var searchResultsList: some View {
@@ -535,7 +618,7 @@ struct SearchView: View {
 
     private func artistCarousel(items: [YTItem]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 16) {
+            LazyHStack(alignment: .top, spacing: 16) {
                 ForEach(items, id: \.id) { item in
                     if case .artist(let artist) = item {
                         Button {
@@ -563,7 +646,7 @@ struct SearchView: View {
 
     private func albumCarousel(items: [YTItem]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 12) {
+            LazyHStack(alignment: .top, spacing: 12) {
                 ForEach(items, id: \.id) { item in
                     if case .album(let album) = item {
                         Button {

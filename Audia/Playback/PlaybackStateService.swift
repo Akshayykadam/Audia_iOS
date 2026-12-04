@@ -74,11 +74,30 @@ actor PlaybackStateService {
         await recordPlayback(videoId: videoId, playTimeMs: playTimeMs)
     }
 
+    private func isPodcastEpisode(_ videoId: String) async -> Bool {
+        let queueSong: SongItem? = await MainActor.run {
+            NowPlaying.shared.queueSongs.first(where: { $0.videoId == videoId })
+        }
+        if queueSong?.isPodcastEpisode == true { return true }
+        return (try? await db.read { db in
+            try Bool.fetchOne(
+                db,
+                sql: """
+                    SELECT EXISTS(SELECT 1 FROM episode WHERE id = ?)
+                        OR EXISTS(SELECT 1 FROM podcast_episode_map WHERE episode_id = ?)
+                        OR EXISTS(SELECT 1 FROM song WHERE id = ? AND is_episode = 1)
+                    """,
+                arguments: [videoId, videoId, videoId]
+            ) ?? false
+        }) ?? false
+    }
+
     @discardableResult
     private func bankPlayTime(videoId: String, elapsedMs: Int64, minimumMs: Int64) async -> Int64 {
         guard SettingsStore.shared.trackPlayHistory else { return 0 }
         let delta = elapsedMs - bankedPlayTimeMs
         guard delta >= minimumMs, delta > 0, !videoId.isEmpty else { return 0 }
+        if await isPodcastEpisode(videoId) { return 0 }
         do {
             await ensureSongEntity(videoId: videoId)
             try await db.incrementTotalPlayTime(songId: videoId, playTimeMs: delta)
@@ -99,6 +118,12 @@ actor PlaybackStateService {
         do {
             try await db.write { db in
                 guard try SongEntity.fetchOne(db, key: videoId) == nil else { return }
+                let dbEpisode = try Bool.fetchOne(
+                    db,
+                    sql: "SELECT EXISTS(SELECT 1 FROM episode WHERE id = ?) OR EXISTS(SELECT 1 FROM podcast_episode_map WHERE episode_id = ?)",
+                    arguments: [videoId, videoId]
+                ) ?? false
+                let isKnownEpisode = (queueSong?.isPodcastEpisode == true) || dbEpisode
                 let entity = SongEntity(
                     id: videoId,
                     title: queueSong?.title ?? videoId,
@@ -111,7 +136,7 @@ actor PlaybackStateService {
                     inLibrary: nil,
                     libraryAddToken: "",
                     libraryRemoveToken: "",
-                    isEpisode: false,
+                    isEpisode: isKnownEpisode,
                     isUploaded: false,
                     isVideo: false,
                     createDate: Date(),
@@ -128,6 +153,10 @@ actor PlaybackStateService {
     private func recordPlayback(videoId: String, playTimeMs: Int64) async {
         guard SettingsStore.shared.trackPlayHistory else {
             Log.playbackState.debug("Play history tracking disabled — skipping recording")
+            return
+        }
+        if await isPodcastEpisode(videoId) {
+            Log.playbackState.debug("Skipping music history/play_count for podcast episode \(videoId)")
             return
         }
         Log.playbackState.debug("Recording playback videoId=\(videoId) playTimeMs=\(playTimeMs)")

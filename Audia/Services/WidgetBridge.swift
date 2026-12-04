@@ -94,9 +94,12 @@ final class WidgetBridge {
             }
         }
 
-        let currentThumbUrl = nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex)
+        let rawThumbUrl = nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex)
             ? nowPlaying.queueSongs[nowPlaying.queueIndex].thumbnailUrl
             : nowPlaying.queueSongs.first(where: { $0.videoId == videoId })?.thumbnailUrl
+        let currentThumbUrl = AlbumArtworkStore.shared.urlsByVideoId[videoId]
+            ?? AlbumArtworkStore.shared.resolvedURL(for: rawThumbUrl)
+            ?? rawThumbUrl
 
         if artworkData == nil {
             let thumbUrl = currentThumbUrl ?? "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg"
@@ -224,14 +227,14 @@ final class WidgetBridge {
                 artist: artistDisplayString(from: song.artists).isEmpty ? (song.album ?? "Audia") : artistDisplayString(from: song.artists),
                 album: song.album,
                 artworkFileName: "\(song.videoId).jpg",
-                thumbnailUrl: song.thumbnailUrl,
+                thumbnailUrl: AlbumArtworkStore.shared.resolvedURL(for: song),
                 timestamp: Date()
             )
         }
         store.writeRecentItems(items)
         reloadRecentsWidgets()
 
-        let pairs: [(String, String?)] = topSongs.map { ($0.videoId, $0.thumbnailUrl) }
+        let pairs: [(String, String?)] = topSongs.map { ($0.videoId, AlbumArtworkStore.shared.resolvedURL(for: $0)) }
         cacheArtworkForRecentItems(pairs)
     }
 
@@ -256,7 +259,7 @@ final class WidgetBridge {
                 artist: entry.song?.artistName ?? "Audia",
                 album: entry.song?.albumName,
                 artworkFileName: "\(songId).jpg",
-                thumbnailUrl: entry.song?.thumbnailUrl,
+                thumbnailUrl: AlbumArtworkStore.shared.urlsByVideoId[songId] ?? entry.song?.thumbnailUrl,
                 timestamp: entry.event.timestamp
             )
         }
@@ -266,7 +269,7 @@ final class WidgetBridge {
         let pairs: [(String, String?)] = top.compactMap { entry in
             let songId = entry.event.songId
             guard !songId.isEmpty else { return nil }
-            return (songId, entry.song?.thumbnailUrl)
+            return (songId, AlbumArtworkStore.shared.urlsByVideoId[songId] ?? entry.song?.thumbnailUrl)
         }
         cacheArtworkForRecentItems(pairs)
     }

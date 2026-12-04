@@ -36,6 +36,7 @@ final class SyncPlayWebSocketClient: NSObject {
     private var receiveTask: Task<Void, Never>?
     private var isIntentionallyClosed = false
     private var reconnectAttempts = 0
+    private var hasConnectedForCurrentAttempt = false
 
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
@@ -60,6 +61,7 @@ final class SyncPlayWebSocketClient: NSObject {
 
         currentUrl = normalizedUrl
         reconnectAttempts = 0
+        hasConnectedForCurrentAttempt = false
         reconnectTask?.cancel()
         timePingTask?.cancel()
         receiveTask?.cancel()
@@ -201,15 +203,19 @@ final class SyncPlayWebSocketClient: NSObject {
 
     private func scheduleReconnect() {
         guard let url = currentUrl else { return }
-        if reconnectAttempts >= 15 {
-            updateState(.failed(reason: "Connection lost. Session ended or timed out."))
+        let maxAttempts = hasConnectedForCurrentAttempt ? 15 : 3
+        if reconnectAttempts >= maxAttempts {
+            let reason = hasConnectedForCurrentAttempt
+                ? "Connection lost. Session ended or timed out."
+                : "Could not connect to Listen Together server."
+            updateState(.failed(reason: reason))
             return
         }
         reconnectAttempts += 1
         let shift = min(reconnectAttempts - 1, 4)
-        let baseBackoffMs = min(6000, 500 * (1 << shift))
-        let jitterMs = Int.random(in: -200...200)
-        let backoffMs = max(400, baseBackoffMs + jitterMs)
+        let baseBackoffMs = hasConnectedForCurrentAttempt ? min(6000, 500 * (1 << shift)) : min(1500, 400 * reconnectAttempts)
+        let jitterMs = Int.random(in: -150...150)
+        let backoffMs = max(300, baseBackoffMs + jitterMs)
 
         updateState(.reconnecting(attempt: reconnectAttempts))
         reconnectTask?.cancel()
@@ -251,6 +257,7 @@ extension SyncPlayWebSocketClient: URLSessionWebSocketDelegate {
         Task { @MainActor [weak self] in
             guard let self, self.webSocketTask === webSocketTask else { return }
             self.reconnectAttempts = 0
+            self.hasConnectedForCurrentAttempt = true
             self.updateState(.connected)
             self.startTimePingLoop()
         }

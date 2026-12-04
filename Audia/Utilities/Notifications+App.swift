@@ -10,4 +10,5 @@ extension Notification.Name {
     static let personalizationDataUpdated = Notification.Name("personalizationDataUpdated")
     static let nowPlayingDidChange = Notification.Name("nowPlayingDidChange")
     static let libraryPlaylistsUpdated = Notification.Name("libraryPlaylistsUpdated")
+    static let podcastPlaybackUpdated = Notification.Name("podcastPlaybackUpdated")
 }

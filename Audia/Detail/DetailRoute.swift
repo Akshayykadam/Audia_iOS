@@ -15,12 +15,14 @@ enum DetailRoute: Hashable, Identifiable {
         case .artist(let browseId): return "artist_\(browseId)"
         case .playlist(let playlistId): return "playlist_\(playlistId)"
         case .podcast(let browseId): return "podcast_\(browseId)"
+        case .podcastLibrary: return "podcast_library"
         case .autoPlaylist(let route): return "autoPlaylist_\(String(describing: route))"
         case .history: return "history"
         case .settings: return "settings"
         case .downloads: return "downloads"
         case .search: return "search"
         case .mood(let mood): return "mood_\(mood.id)"
+        case .allMoods: return "all_moods"
         }
     }
 
@@ -28,12 +30,14 @@ enum DetailRoute: Hashable, Identifiable {
     case artist(browseId: String)
     case playlist(playlistId: String)
     case podcast(browseId: String)
+    case podcastLibrary
     case autoPlaylist(AutoPlaylistRoute)
     case history
     case settings
     case downloads
     case search
     case mood(MoodItem)
+    case allMoods([MoodItem])
 }
 
 /// Shared view resolving a `DetailRoute` to its target destination view.
@@ -50,6 +54,8 @@ struct DetailRouteDestinationView: View {
             PlaylistDetailView(playlistId: playlistId)
         case .podcast(let browseId):
             PodcastDetailView(browseId: browseId)
+        case .podcastLibrary:
+            PodcastLibraryView()
         case .autoPlaylist(let autoRoute):
             PlaylistDetailView(autoPlaylistRoute: autoRoute)
         case .history:
@@ -62,6 +68,8 @@ struct DetailRouteDestinationView: View {
             SearchView(isPushed: true)
         case .mood(let mood):
             MoodDetailView(mood: mood)
+        case .allMoods(let moods):
+            AllMoodsView(moods: moods)
         }
     }
 }

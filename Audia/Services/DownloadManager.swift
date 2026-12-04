@@ -7,6 +7,8 @@ import AVFoundation
 import Combine
 import Foundation
 import GRDB
+import Libavcodec
+import Libavformat
 import Network
 import Nuke
 import SwiftUI
@@ -77,19 +79,25 @@ final class DownloadManager: ObservableObject {
 
     // MARK: - Paths
 
-    func fileURL(for song: SongItem) async -> URL {
+    func fileURL(for song: SongItem, fileExtension: String = "m4a") async -> URL {
         await displayDestinationURL(
             title: song.title,
             artist: song.artists.map(\.name).joined(separator: ", "),
-            videoId: song.videoId
+            videoId: song.videoId,
+            fileExtension: fileExtension
         )
     }
 
-    func displayDestinationURL(title: String, artist: String, videoId: String) async -> URL {
+    func displayDestinationURL(
+        title: String,
+        artist: String,
+        videoId: String,
+        fileExtension: String = "m4a"
+    ) async -> URL {
         ensureDirectories()
         let rawStem = title.isEmpty ? videoId : (artist.isEmpty ? title : "\(artist) - \(title)")
         let stem = Self.sanitizeFileName(rawStem)
-        return downloadsDir.appendingPathComponent("\(stem) [\(videoId)].m4a")
+        return downloadsDir.appendingPathComponent("\(stem) [\(videoId)].\(fileExtension)")
     }
 
     /// Strips characters illegal on filesystems, trims whitespace/dots and
@@ -107,8 +115,8 @@ final class DownloadManager: ObservableObject {
     /// AAC transcode bitrate for the download quality preference.
     nonisolated static func transcodeBitrate(for quality: DownloadQuality) -> Int {
         switch quality {
-        case .auto, .high: return 192_000
-        case .standard: return 96_000
+        case .auto, .high: return 256_000
+        case .standard: return 128_000
         }
     }
 
@@ -213,7 +221,8 @@ final class DownloadManager: ObservableObject {
         var found: [String: URL] = [:]
         var dates: [String: Date] = [:]
 
-        for url in urls where url.pathExtension.lowercased() == "m4a" {
+        let supportedExtensions: Set<String> = ["m4a", "mka", "webm", "opus"]
+        for url in urls where supportedExtensions.contains(url.pathExtension.lowercased()) {
             let values = try? url.resourceValues(forKeys: Set(keys))
             guard (values?.fileSize ?? 0) >= Self.minimumAudioBytes else { continue }
             guard let videoId = Self.videoId(from: url.lastPathComponent) else { continue }
@@ -291,12 +300,8 @@ extension DownloadManager {
 
         setProgress(0.02, for: videoId)
 
-        let fileURL = await fileURL(for: song)
+        var destinationURL: URL?
         do {
-            if fileManager.fileExists(atPath: fileURL.path) {
-                try? fileManager.removeItem(at: fileURL)
-            }
-
             async let artworkData = prefetchArtwork(from: song.thumbnailUrl)
 
             setProgress(0.05, for: videoId)
@@ -307,9 +312,16 @@ extension DownloadManager {
             )
             let resolveElapsed = CFAbsoluteTimeGetCurrent() - resolveStart
             let streamURL = result.streamUrl
-            let isAACStream = result.mimeType.lowercased().contains("mp4a")
-                || result.mimeType.lowercased().contains("aac")
-            Log.downloadManager.debug("RESOLVE \(String(format: "%.1f", resolveElapsed))s codec=\(result.mimeType) isAAC=\(isAACStream)")
+            let mimeLower = result.mimeType.lowercased()
+            let isAACStream = mimeLower.contains("mp4a") || mimeLower.contains("aac")
+            let isOpusStream = mimeLower.contains("opus") || mimeLower.contains("webm")
+            let targetExt = isAACStream ? "m4a" : (isOpusStream ? "mka" : "m4a")
+            let fileURL = await fileURL(for: song, fileExtension: targetExt)
+            destinationURL = fileURL
+            if fileManager.fileExists(atPath: fileURL.path) {
+                try? fileManager.removeItem(at: fileURL)
+            }
+            Log.downloadManager.debug("RESOLVE \(String(format: "%.1f", resolveElapsed))s codec=\(result.mimeType) isAAC=\(isAACStream) isOpus=\(isOpusStream)")
 
             guard let url = URL(string: streamURL) else {
                 throw DownloadError.invalidStreamURL
@@ -348,10 +360,27 @@ extension DownloadManager {
                     videoId: videoId
                 )
                 try fileManager.moveItem(at: tempDownload, to: fileURL)
+            } else if isOpusStream {
+                // Keep Opus bit-exact (-c:a copy) in a Matroska (.mka) container — zero re-encoding.
+                Log.downloadManager.debug("FFMPEG remux (Opus bit-exact passthrough)...")
+                try await remuxOpusBitExact(
+                    inputURL: tempDownload,
+                    outputURL: fileURL,
+                    title: song.title,
+                    artist: artist,
+                    videoId: videoId
+                )
+                let validateStart = CFAbsoluteTimeGetCurrent()
+                do {
+                    try await validateDownloadedFile(at: fileURL)
+                } catch {
+                    try? fileManager.removeItem(at: fileURL)
+                    throw error
+                }
+                Log.downloadManager.debug("VALIDATE \(String(format: "%.1f", CFAbsoluteTimeGetCurrent() - validateStart))s")
             } else {
-                // WebM/Opus is not readable by AVFoundation — transcode first,
-                // then validate the generated .m4a.
-                Log.downloadManager.debug("FFMPEG transcode (Opus -> AAC)...")
+                // Exotic non-AAC/non-Opus stream: transcode to high-bitrate AAC, then validate.
+                Log.downloadManager.debug("FFMPEG transcode -> AAC...")
                 try await processAudio(
                     TranscodeRequest(
                         inputURL: tempDownload,
@@ -399,18 +428,18 @@ extension DownloadManager {
         } catch is CancellationError {
             cancelledDownloadIds.remove(videoId)
             lastReportedProgress.removeValue(forKey: videoId)
-            try? fileManager.removeItem(at: fileURL)
+            if let destinationURL { try? fileManager.removeItem(at: destinationURL) }
             downloads[videoId] = .notStarted
         } catch {
             if cancelledDownloadIds.contains(videoId) || (error as? URLError)?.code == .cancelled {
                 cancelledDownloadIds.remove(videoId)
                 lastReportedProgress.removeValue(forKey: videoId)
-                try? fileManager.removeItem(at: fileURL)
+                if let destinationURL { try? fileManager.removeItem(at: destinationURL) }
                 downloads[videoId] = .notStarted
                 return
             }
-            if downloads[videoId] != .completed {
-                try? fileManager.removeItem(at: fileURL)
+            if downloads[videoId] != .completed, let destinationURL {
+                try? fileManager.removeItem(at: destinationURL)
             }
             downloads[videoId] = .failed(userFacingDownloadError(error))
             lastReportedProgress.removeValue(forKey: videoId)
@@ -453,18 +482,51 @@ extension DownloadManager {
             throw DownloadError.invalidStreamURL
         }
 
-        let asset = AVURLAsset(url: url)
-        let audioTracks: [AVAssetTrack]
-        do {
-            audioTracks = try await asset.loadTracks(withMediaType: .audio)
-        } catch {
-            Log.downloadManager.error("Cannot open downloaded file as audio: \(error.localizedDescription)")
-            throw DownloadError.invalidStreamURL
+        let ext = url.pathExtension.lowercased()
+        if ext == "m4a" || ext == "mp4" {
+            let asset = AVURLAsset(url: url)
+            let audioTracks: [AVAssetTrack]
+            do {
+                audioTracks = try await asset.loadTracks(withMediaType: .audio)
+            } catch {
+                Log.downloadManager.error("Cannot open downloaded file as audio: \(error.localizedDescription)")
+                throw DownloadError.invalidStreamURL
+            }
+            guard !audioTracks.isEmpty else {
+                Log.downloadManager.error("Downloaded file has no audio track — rejecting as invalid stream")
+                throw DownloadError.invalidStreamURL
+            }
+        } else {
+            let valid = await Task.detached(priority: .utility) {
+                Self.validateWithFFmpeg(path: url.path)
+            }.value
+            guard valid else {
+                Log.downloadManager.error("FFmpeg rejected downloaded audio file: \(url.lastPathComponent)")
+                throw DownloadError.invalidStreamURL
+            }
         }
-        guard !audioTracks.isEmpty else {
-            Log.downloadManager.error("Downloaded file has no audio track — rejecting as invalid stream")
-            throw DownloadError.invalidStreamURL
+    }
+
+    nonisolated private static func validateWithFFmpeg(path: String) -> Bool {
+        var fmtCtx: UnsafeMutablePointer<AVFormatContext>?
+        guard avformat_open_input(&fmtCtx, path, nil, nil) >= 0, let fmt = fmtCtx else {
+            if fmtCtx != nil { avformat_close_input(&fmtCtx) }
+            return false
         }
+        defer { avformat_close_input(&fmtCtx) }
+        guard avformat_find_stream_info(fmt, nil) >= 0 else { return false }
+        let streamIdx = av_find_best_stream(fmt, AVMEDIA_TYPE_AUDIO, -1, -1, nil, 0)
+        guard streamIdx >= 0 else { return false }
+        var pkt = av_packet_alloc()
+        defer { av_packet_free(&pkt) }
+        guard let pkt else { return false }
+        while av_read_frame(fmt, pkt) >= 0 {
+            defer { av_packet_unref(pkt) }
+            if pkt.pointee.stream_index == streamIdx && pkt.pointee.size > 0 {
+                return true
+            }
+        }
+        return false
     }
 
     private func userFacingDownloadError(_ error: Error) -> String {
@@ -827,6 +889,32 @@ extension DownloadManager {
         try await runFFmpeg(arguments: args, videoId: videoId)
         try? fileManager.removeItem(at: fileURL)
         try fileManager.moveItem(at: tempOutput, to: fileURL)
+    }
+
+    /// Remuxes an Opus/WebM download bit-exact (`-c:a copy`) into Matroska audio (.mka)
+    /// with title/artist metadata and zero lossy re-encoding.
+    private func remuxOpusBitExact(
+        inputURL: URL,
+        outputURL: URL,
+        title: String,
+        artist: String,
+        videoId: String
+    ) async throws {
+        let tempOutput = fileManager.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mka")
+        defer { try? fileManager.removeItem(at: tempOutput) }
+
+        var args = [
+            "-y",
+            "-i", inputURL.path,
+            "-map", "0:a",
+            "-c:a", "copy"
+        ]
+        args += ffmpegMetadataArgs(title: title, artist: artist)
+        args.append(tempOutput.path)
+
+        try await runFFmpeg(arguments: args, videoId: videoId)
+        try? fileManager.removeItem(at: outputURL)
+        try fileManager.moveItem(at: tempOutput, to: outputURL)
     }
 
     /// Transcodes a non-AAC stream (Opus, etc.) to AAC with metadata using ffmpeg.

@@ -117,6 +117,29 @@ final class SearchViewModel {
         set { Self.sharedRecencyMap = newValue }
     }
 
+    // MARK: - Idle browse content
+
+    private static let cachedMoodsKey = "search.cachedMoods.v1"
+    private static let cachedMoodThumbnailsKey = "search.cachedMoodThumbnails.v1"
+
+    private static var sharedMoods: [MoodItem] = {
+        guard let data = UserDefaults.standard.data(forKey: cachedMoodsKey),
+              let decoded = try? JSONDecoder().decode([MoodItem].self, from: data) else {
+            return []
+        }
+        return decoded
+    }()
+
+    static var sharedMoodThumbnails: [String: String] = {
+        UserDefaults.standard.dictionary(forKey: cachedMoodThumbnailsKey) as? [String: String] ?? [:]
+    }()
+
+    private static var isPrefetchingIdle = false
+
+    private(set) var moods: [MoodItem] = SearchViewModel.sharedMoods
+    private(set) var moodThumbnails: [String: String] = SearchViewModel.sharedMoodThumbnails
+    private(set) var isLoadingIdleBrowse = false
+
     // MARK: - Submission outcome
 
     var error: Error?
@@ -506,6 +529,172 @@ final class SearchViewModel {
 
     private func saveHistory() {
         UserDefaults.standard.set(searchHistory.map(\.query), forKey: Self.historyKey)
+    }
+
+    // MARK: - Idle Discovery
+
+    /// Prefetches moods and thumbnails in the background on app launch so
+    /// opening the Search tab is instantaneous.
+    static func prefetchIdleContent() {
+        guard sharedMoods.isEmpty, !isPrefetchingIdle else {
+            if !sharedMoods.isEmpty {
+                let urls = sharedMoodThumbnails.values.compactMap(URL.init)
+                if !urls.isEmpty {
+                    Task { await ImagePreloader.shared.preload(urls) }
+                }
+            }
+            return
+        }
+        isPrefetchingIdle = true
+        Task {
+            defer { isPrefetchingIdle = false }
+            let region = SettingsStore.shared.contentCountry
+            let locale = YouTubeLocale(gl: region, hl: "en")
+            guard let exploreJson = try? await InnerTubeClient.audiaShared.browse(
+                browseId: HomePageParser.exploreBrowseId,
+                formData: ["selectedValues": [region]],
+                locale: locale
+            ) else { return }
+            let parsed = HomePageParser.parseExploreSections(from: exploreJson)
+            guard let moodSection = parsed.first(where: { $0.kind == .moods }) else { return }
+            saveMoodsToCache(moodSection.moods)
+            await prefetchThumbnails(for: Array(moodSection.moods.prefix(12)))
+        }
+    }
+
+    private static func saveMoodsToCache(_ items: [MoodItem]) {
+        sharedMoods = items
+        if let data = try? JSONEncoder().encode(items) {
+            UserDefaults.standard.set(data, forKey: cachedMoodsKey)
+        }
+    }
+
+    static func saveThumbnailsToCache(_ map: [String: String]) {
+        sharedMoodThumbnails.merge(map) { _, new in new }
+        UserDefaults.standard.set(sharedMoodThumbnails, forKey: cachedMoodThumbnailsKey)
+    }
+
+    private static func prefetchThumbnails(for subset: [MoodItem]) async {
+        let missing = subset.filter { sharedMoodThumbnails[$0.id] == nil }
+        guard !missing.isEmpty else { return }
+        var loaded: [String: String] = [:]
+        await withTaskGroup(of: (String, String?).self) { group in
+            for mood in missing {
+                group.addTask {
+                    let url = await fetchWikimediaThumbnail(for: mood.title)
+                    return (mood.id, url)
+                }
+            }
+            for await (id, url) in group {
+                if let url {
+                    loaded[id] = url
+                }
+            }
+        }
+        guard !loaded.isEmpty else { return }
+        saveThumbnailsToCache(loaded)
+        let urls = loaded.values.compactMap(URL.init)
+        await ImagePreloader.shared.preload(urls)
+    }
+
+    func loadIdleContent() {
+        if !Self.sharedMoods.isEmpty {
+            moods = Self.sharedMoods
+            moodThumbnails = Self.sharedMoodThumbnails
+            if Self.sharedMoodThumbnails.count < min(12, moods.count) {
+                loadMoodThumbnails(for: Array(moods.prefix(12)))
+            }
+            return
+        }
+
+        guard !isLoadingIdleBrowse else { return }
+        isLoadingIdleBrowse = true
+
+        Task {
+            defer { isLoadingIdleBrowse = false }
+            let region = SettingsStore.shared.contentCountry
+            let locale = YouTubeLocale(gl: region, hl: "en")
+
+            if let exploreJson = try? await InnerTubeClient.audiaShared.browse(
+                browseId: HomePageParser.exploreBrowseId,
+                formData: ["selectedValues": [region]],
+                locale: locale
+            ) {
+                let parsed = HomePageParser.parseExploreSections(from: exploreJson)
+                if let moodSection = parsed.first(where: { $0.kind == .moods }) {
+                    Self.saveMoodsToCache(moodSection.moods)
+                    moods = moodSection.moods
+                    loadMoodThumbnails(for: Array(moodSection.moods.prefix(12)))
+                }
+            }
+        }
+    }
+
+    private func loadMoodThumbnails(for subset: [MoodItem]) {
+        let missing = subset.filter { Self.sharedMoodThumbnails[$0.id] == nil }
+        guard !missing.isEmpty else { return }
+
+        Task {
+            await Self.prefetchThumbnails(for: missing)
+            moodThumbnails = Self.sharedMoodThumbnails
+        }
+    }
+
+    static func fetchWikimediaThumbnail(for moodTitle: String) async -> String? {
+        let query = wikimediaQuery(for: moodTitle)
+        var components = URLComponents(string: "https://commons.wikimedia.org/w/api.php")
+        components?.queryItems = [
+            URLQueryItem(name: "action", value: "query"),
+            URLQueryItem(name: "generator", value: "search"),
+            URLQueryItem(name: "gsrnamespace", value: "6"),
+            URLQueryItem(name: "gsrsearch", value: "\(query) filetype:bitmap"),
+            URLQueryItem(name: "gsrlimit", value: "1"),
+            URLQueryItem(name: "prop", value: "imageinfo"),
+            URLQueryItem(name: "iiprop", value: "url"),
+            URLQueryItem(name: "iiurlwidth", value: "500"),
+            URLQueryItem(name: "format", value: "json")
+        ]
+        guard let url = components?.url else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 8
+        request.setValue("Audia/1.0", forHTTPHeaderField: "User-Agent")
+
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let queryObj = json["query"] as? [String: Any],
+              let pages = queryObj["pages"] as? [String: Any] else {
+            return nil
+        }
+        for value in pages.values {
+            if let page = value as? [String: Any],
+               let info = (page["imageinfo"] as? [[String: Any]])?.first,
+               let thumb = info["thumburl"] as? String {
+                return thumb
+            }
+        }
+        return nil
+    }
+
+    private static func wikimediaQuery(for title: String) -> String {
+        let lower = title.lowercased()
+        if lower.contains("chill") || lower.contains("relax") { return "ocean sunset calm" }
+        if lower.contains("commute") || lower.contains("drive") { return "city highway night lights" }
+        if lower.contains("energ") { return "lightning storm sky" }
+        if lower.contains("feel good") || lower.contains("happy") { return "sunlight golden meadow" }
+        if lower.contains("focus") || lower.contains("study") { return "headphones music" }
+        if lower.contains("gaming") { return "neon arcade" }
+        if lower.contains("party") || lower.contains("dance") { return "concert crowd lights" }
+        if lower.contains("romance") || lower.contains("love") { return "red rose" }
+        if lower.contains("sleep") || lower.contains("night") { return "night sky stars" }
+        if lower.contains("workout") || lower.contains("gym") { return "gym workout" }
+        if lower.contains("sad") { return "rain window" }
+        if lower.contains("rock") || lower.contains("metal") { return "electric guitar stage" }
+        if lower.contains("jazz") { return "saxophone jazz" }
+        if lower.contains("classical") || lower.contains("piano") { return "grand piano" }
+        if lower.contains("hip-hop") || lower.contains("hip hop") || lower.contains("rap") { return "microphone studio" }
+        if lower.contains("pop") { return "singer concert stage" }
+        if lower.contains("electronic") || lower.contains("edm") { return "dj turntable club" }
+        return "\(title) music"
     }
 
     // MARK: - Private helpers

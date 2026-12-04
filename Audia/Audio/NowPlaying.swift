@@ -361,10 +361,12 @@ final class NowPlaying {
                     isPlaying = false
                 }
             }
-            if manageResolvingFlag {
-                isResolvingNext = false
+            if self.videoId == song.videoId {
+                if manageResolvingFlag {
+                    isResolvingNext = false
+                }
+                afterResolve?()
             }
-            afterResolve?()
         }
     }
 
@@ -391,6 +393,15 @@ final class NowPlaying {
         self.isVideoReady = false
         startTimer()
         loadThumbnail(videoId: videoId, thumbnailUrl: thumbnailUrl)
+        if resolvedSquareAlbumArtVideoId != videoId,
+           let thumb = thumbnailUrl ?? queueSongs.first(where: { $0.videoId == videoId })?.thumbnailUrl,
+           AlbumArtworkLookup.isLikelyVideoThumbnail(thumb) {
+            upgradeVideoArtworkIfNeeded(videoId: videoId, thumbnailUrl: thumb)
+        } else if resolvedSquareAlbumArtVideoId != videoId,
+                  let currentImage = thumbnailUIImage,
+                  !AlbumArtworkLookup.isSquareImage(currentImage) {
+            upgradeVideoArtworkIfNeeded(videoId: videoId, thumbnailUrl: thumbnailUrl)
+        }
         if preloadNext {
             preloadNextTrack()
         }
@@ -422,6 +433,12 @@ final class NowPlaying {
             self.musicVideoType = musicVideoType
         }
         self.hasVideo = hasVideo
+        if let videoId,
+           resolvedSquareAlbumArtVideoId != videoId,
+           hasVideo,
+           musicVideoType != "MUSIC_VIDEO_TYPE_ATV" {
+            upgradeVideoArtworkIfNeeded(videoId: videoId, thumbnailUrl: nil)
+        }
         if hasVideo {
             PlayerController.shared.preloadVideoURL()
         }
@@ -558,10 +575,14 @@ final class NowPlaying {
     }
 
     private var lastLoadedVideoId: String?
+    private var resolvedSquareAlbumArtVideoId: String?
+    private var albumArtLookupKey: String?
 
     private func loadThumbnail(videoId: String, thumbnailUrl: String? = nil) {
         guard videoId != lastLoadedVideoId else { return }
         lastLoadedVideoId = videoId
+        resolvedSquareAlbumArtVideoId = nil
+        albumArtLookupKey = nil
         // Safety net: callers that resolve without song metadata pass nil.
         // The queue usually still knows this track's artwork — use it rather
         // than falling back to the low-res ytimg default.
@@ -571,12 +592,32 @@ final class NowPlaying {
         }
 
         Task {
+            if let cachedSquareURL = await AlbumArtworkLookup.shared.cachedURL(for: videoId) {
+                await MainActor.run {
+                    guard self.lastLoadedVideoId == videoId else { return }
+                    self.resolvedSquareAlbumArtVideoId = videoId
+                    self.loadThumbnailFromCDN(
+                        videoId: videoId,
+                        thumbnailUrl: cachedSquareURL,
+                        keepExistingOnMiss: false,
+                        isResolvedSquareAlbumArt: true
+                    )
+                }
+                return
+            }
+
             // For downloaded songs, try to extract embedded artwork from the local file first.
             if let localURL = await DownloadManager.shared.localURL(for: videoId) {
                 loadArtworkFromLocalFile(localURL, videoId: videoId, thumbnailUrl: thumb)
                 return
             }
-            loadThumbnailFromCDN(videoId: videoId, thumbnailUrl: thumb)
+            await MainActor.run {
+                guard self.lastLoadedVideoId == videoId else { return }
+                self.loadThumbnailFromCDN(videoId: videoId, thumbnailUrl: thumb)
+                if AlbumArtworkLookup.isLikelyVideoThumbnail(thumb) {
+                    self.upgradeVideoArtworkIfNeeded(videoId: videoId, thumbnailUrl: thumb)
+                }
+            }
         }
     }
 
@@ -601,12 +642,17 @@ final class NowPlaying {
                     publishArtwork(artworkImage)
                     let pxWidth = artworkImage.size.width * artworkImage.scale
                     let pxHeight = artworkImage.size.height * artworkImage.scale
-                    // Older downloads embedded low-res thumbnails; upgrade from CDN if online.
-                    if min(pxWidth, pxHeight) < 500 {
+                    if !AlbumArtworkLookup.isSquareImage(artworkImage) {
+                        upgradeVideoArtworkIfNeeded(videoId: videoId, thumbnailUrl: thumbnailUrl)
+                    } else if min(pxWidth, pxHeight) < 500 {
+                        // Older downloads embedded low-res thumbnails; upgrade from CDN if online.
                         loadThumbnailFromCDN(videoId: videoId, thumbnailUrl: thumbnailUrl, keepExistingOnMiss: true)
                     }
                 } else {
                     loadThumbnailFromCDN(videoId: videoId, thumbnailUrl: thumbnailUrl)
+                    if AlbumArtworkLookup.isLikelyVideoThumbnail(thumbnailUrl) {
+                        upgradeVideoArtworkIfNeeded(videoId: videoId, thumbnailUrl: thumbnailUrl)
+                    }
                 }
             }
         }
@@ -625,7 +671,12 @@ final class NowPlaying {
         }
     }
 
-    private func loadThumbnailFromCDN(videoId: String, thumbnailUrl: String? = nil, keepExistingOnMiss: Bool = false) {
+    private func loadThumbnailFromCDN(
+        videoId: String,
+        thumbnailUrl: String? = nil,
+        keepExistingOnMiss: Bool = false,
+        isResolvedSquareAlbumArt: Bool = false
+    ) {
         // Best source first: the track's own artwork upgraded to full
         // resolution, then ytimg step-downs, then the guaranteed hqdefault.
         var candidates: [String] = []
@@ -639,7 +690,7 @@ final class NowPlaying {
             candidates.append(upgraded)
         }
         let fallback = Self.artworkURL(for: videoId)
-        if !candidates.contains(fallback) {
+        if !isResolvedSquareAlbumArt, !candidates.contains(fallback) {
             candidates.append(fallback)
         }
         let urls = candidates.compactMap(URL.init(string:))
@@ -656,7 +707,12 @@ final class NowPlaying {
         var paintedIndex: Int?
         for (index, url) in urls.enumerated() {
             if let cached = ArtworkLoader.cachedImage(for: url) {
-                publishArtwork(cached)
+                if isResolvedSquareAlbumArt || resolvedSquareAlbumArtVideoId != videoId {
+                    publishArtwork(cached)
+                    if !isResolvedSquareAlbumArt, !AlbumArtworkLookup.isSquareImage(cached) {
+                        upgradeVideoArtworkIfNeeded(videoId: videoId, thumbnailUrl: thumbnailUrl)
+                    }
+                }
                 paintedIndex = index
                 break
             }
@@ -668,17 +724,24 @@ final class NowPlaying {
         if fetchCount == 0 {
             return
         }
-        if paintedIndex == nil && !keepExistingOnMiss {
+        if paintedIndex == nil && !keepExistingOnMiss && resolvedSquareAlbumArtVideoId != videoId {
             thumbnailImage = nil
         }
         Task {
             for url in urls.prefix(fetchCount) {
                 guard lastLoadedVideoId == videoId else { return }
+                if !isResolvedSquareAlbumArt, resolvedSquareAlbumArtVideoId == videoId {
+                    return
+                }
                 do {
                     let platformImage = try await ArtworkLoader.image(for: url)
                     await MainActor.run {
                         guard self.lastLoadedVideoId == videoId else { return }
+                        guard isResolvedSquareAlbumArt || self.resolvedSquareAlbumArtVideoId != videoId else { return }
                         self.publishArtwork(platformImage)
+                        if !isResolvedSquareAlbumArt, !AlbumArtworkLookup.isSquareImage(platformImage) {
+                            self.upgradeVideoArtworkIfNeeded(videoId: videoId, thumbnailUrl: thumbnailUrl)
+                        }
                     }
                     return
                 } catch {
@@ -688,10 +751,49 @@ final class NowPlaying {
             if paintedIndex == nil {
                 await MainActor.run {
                     guard self.lastLoadedVideoId == videoId else { return }
+                    guard isResolvedSquareAlbumArt || self.resolvedSquareAlbumArtVideoId != videoId else { return }
                     thumbnailImage = Image(systemName: "music.note")
                     thumbnailVersion &+= 1
                     updateDominantColors(from: nil)
                 }
+            }
+        }
+    }
+
+    private func upgradeVideoArtworkIfNeeded(videoId: String, thumbnailUrl: String?) {
+        guard resolvedSquareAlbumArtVideoId != videoId else { return }
+        guard musicVideoType != "MUSIC_VIDEO_TYPE_PODCAST_EPISODE" else { return }
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty, trimmedTitle.lowercased() != "loading..." else { return }
+        let isVideoContext = AlbumArtworkLookup.isLikelyVideoThumbnail(thumbnailUrl)
+            || (hasVideo && musicVideoType != "MUSIC_VIDEO_TYPE_ATV")
+            || (thumbnailUIImage.map { !AlbumArtworkLookup.isSquareImage($0) } ?? false)
+        guard isVideoContext else { return }
+
+        let lookupKey = "\(videoId)|\(trimmedTitle)|\(artist)"
+        guard albumArtLookupKey != lookupKey else { return }
+        albumArtLookupKey = lookupKey
+        let currentArtist = artist
+
+        Task {
+            guard let resolvedURLString = await AlbumArtworkLookup.shared.resolveAlbumArtURL(
+                videoId: videoId,
+                title: trimmedTitle,
+                artist: currentArtist
+            ),
+                  let resolvedURL = URL(string: resolvedURLString) else {
+                return
+            }
+            do {
+                let image = try await ArtworkLoader.image(for: resolvedURL)
+                guard AlbumArtworkLookup.isSquareImage(image) else { return }
+                await MainActor.run {
+                    guard self.lastLoadedVideoId == videoId else { return }
+                    self.resolvedSquareAlbumArtVideoId = videoId
+                    self.publishArtwork(image)
+                }
+            } catch {
+                return
             }
         }
     }

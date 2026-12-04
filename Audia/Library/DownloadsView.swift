@@ -13,13 +13,21 @@ struct DownloadsView: View {
     @State private var pendingRoute: DetailRoute?
     @State private var showMoreSheet = false
     @State private var songs: [SongItem] = []
+    @State private var podcastFilter: PodcastFilterSnapshot = .empty
     @State private var barProgress: CGFloat = 0
 
     private static let barFadeStart: CGFloat = 160
     private static let barFadeDistance: CGFloat = 60
     private static let iPadBannerHeight: CGFloat = 400
 
-    private var tracks: [DownloadedTrackEntity] { downloadManager.tracks }
+    private var tracks: [DownloadedTrackEntity] {
+        downloadManager.tracks.filter { track in
+            !podcastFilter.isPodcastEpisode(
+                videoId: track.id,
+                artistNames: [track.artist]
+            )
+        }
+    }
     private var activeDownloads: [(videoId: String, progress: Double)] {
         downloadManager.activeDownloads
     }
@@ -45,13 +53,17 @@ struct DownloadsView: View {
             DownloadsMoreSheet(songs: songs)
         }
         .task {
+            podcastFilter = await DatabaseService.shared.fetchPodcastFilterSnapshot()
             if !downloadManager.isLoaded {
                 await downloadManager.reload()
             }
             songs = tracks.map { SongItem(entity: $0) }
         }
-        .onChange(of: downloadManager.tracks) { _, newTracks in
-            songs = newTracks.map { SongItem(entity: $0) }
+        .onChange(of: downloadManager.tracks) { _, _ in
+            Task {
+                podcastFilter = await DatabaseService.shared.fetchPodcastFilterSnapshot()
+                songs = tracks.map { SongItem(entity: $0) }
+            }
         }
         .detailRouteSheet(item: $pendingRoute)
     }

@@ -51,6 +51,7 @@ struct SyncPlayModalView: View {
     }
 
     private var isConnecting: Bool {
+        if syncPlay.isStartingLocalHost { return true }
         switch syncPlay.connectionState {
         case .connecting, .reconnecting: return true
         default: return false

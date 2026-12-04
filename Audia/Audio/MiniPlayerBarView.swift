@@ -43,12 +43,12 @@ struct MiniPlayerBarView: View {
 
     private var barHeight: CGFloat {
         if isCompactInline { return 48 }
-        return isAccessory ? 52 : 58
+        return isAccessory ? 52 : 54
     }
 
     private var artworkSize: CGFloat {
         if isCompactInline { return 34 }
-        return isAccessory ? 38 : 42
+        return 38
     }
 
     private var titleColor: Color {
@@ -334,6 +334,13 @@ private struct MiniArtworkView: View {
     var thumbnailUrl: String? = nil
 
     @State private var uiImage: UIImage?
+    private let artworkStore = AlbumArtworkStore.shared
+
+    private var effectiveThumbnailUrl: String? {
+        artworkStore.urlsByVideoId[videoId]
+            ?? artworkStore.resolvedURL(for: thumbnailUrl)
+            ?? thumbnailUrl
+    }
 
     var body: some View {
         ZStack {
@@ -348,18 +355,21 @@ private struct MiniArtworkView: View {
                     .foregroundStyle(AudiaTheme.textMuted)
             }
         }
-        .onAppear { load() }
+        .task(id: effectiveThumbnailUrl ?? videoId) {
+            load(from: effectiveThumbnailUrl)
+        }
     }
 
-    private func load() {
-        let preferred = ArtworkURLs.highRes(thumbnailUrl)
+    private func load(from sourceURL: String?) {
+        artworkStore.resolveIfNeeded(for: sourceURL)
+        let preferred = ArtworkURLs.highRes(sourceURL)
             ?? ArtworkURLs.sdVariant(NowPlaying.artworkURL(for: videoId))
             ?? NowPlaying.artworkURL(for: videoId)
         if let url = URL(string: preferred), let cached = ArtworkLoader.cachedImage(for: url) {
             uiImage = cached.centerCroppedSquare()
             return
         }
-        if let cached = cachedArtwork(for: videoId) {
+        if artworkStore.urlsByVideoId[videoId] == nil, let cached = cachedArtwork(for: videoId) {
             uiImage = cached
             return
         }

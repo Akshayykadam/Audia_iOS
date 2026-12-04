@@ -78,5 +78,10 @@
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Audia uses the camera to scan Listen Together QR codes.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 </dict>
 </plist>

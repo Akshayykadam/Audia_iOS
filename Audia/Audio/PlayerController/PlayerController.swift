@@ -58,6 +58,8 @@ final class PlayerController {
     nonisolated(unsafe) var videoFlipAwaitingRestart = false
     private var videoAttachTask: Task<Bool, Never>?
     private var videoAttachTaskId: String?
+    private let audioEngine = NativeAudioEngine()
+    nonisolated(unsafe) private var useNativeAudio = true
 
     var videoLayer: CAMetalLayer = {
         let layer = CAMetalLayer()
@@ -84,7 +86,10 @@ final class PlayerController {
     private var isRemoteCommandsConfigured = false
 
     var currentTime: TimeInterval {
-        withMpv { mpv in
+        if useNativeAudio {
+            return audioEngine.currentTime
+        }
+        return withMpv { mpv in
             var val = Double(0)
             mpv_get_property(mpv, "time-pos", MPV_FORMAT_DOUBLE, &val)
             return val
@@ -92,7 +97,10 @@ final class PlayerController {
     }
 
     var duration: TimeInterval {
-        withMpv { mpv in
+        if useNativeAudio {
+            return audioEngine.duration
+        }
+        return withMpv { mpv in
             var val = Double(0)
             mpv_get_property(mpv, "duration", MPV_FORMAT_DOUBLE, &val)
             return val
@@ -101,8 +109,24 @@ final class PlayerController {
 
     private(set) var currentSpeed: Double = 1.0
 
+    var isBufferingOrSeeking: Bool {
+        if pendingVideoId != nil || pendingSeek != nil { return true }
+        if useNativeAudio {
+            return audioEngine.isBufferingOrSeeking
+        }
+        return withMpv { mpv in
+            var cachePause: Int32 = 0
+            mpv_get_property(mpv, "paused-for-cache", MPV_FORMAT_FLAG, &cachePause)
+            if cachePause != 0 { return true }
+            var seeking: Int32 = 0
+            mpv_get_property(mpv, "seeking", MPV_FORMAT_FLAG, &seeking)
+            return seeking != 0
+        } ?? false
+    }
+
     func setSpeed(_ speed: Double) {
         currentSpeed = speed
+        audioEngine.setSpeed(speed)
         withMpv { mpv in
             var val = speed
             mpv_set_property(mpv, "speed", MPV_FORMAT_DOUBLE, &val)
@@ -116,7 +140,55 @@ final class PlayerController {
         setupRemoteCommands()
         observeInterruptions()
         observeAudioSessionReset()
+        configureNativeAudioCallbacks()
         startMpv()
+    }
+
+    private func configureNativeAudioCallbacks() {
+        audioEngine.onDurationUpdated = { [weak self] newDur in
+            guard let self, self.useNativeAudio, newDur > 0 else { return }
+            NowPlaying.shared.duration = newDur
+            self.setNowPlayingMetadata()
+        }
+        audioEngine.onLoaded = { [weak self] dur in
+            guard let self, self.useNativeAudio else { return }
+            let loadedId = self.pendingVideoId
+            Log.player.debug("TRANSITION NATIVE_LOADED videoId=\(loadedId ?? "nil") playing=\(self.desiredPlaying) dur=\(dur)")
+            self.playState.send(self.desiredPlaying ? .playing : .paused)
+            NowPlaying.shared.isPlaying = self.desiredPlaying
+            if !self.desiredPlaying {
+                self.audioEngine.setPaused(true)
+            }
+            self.currentVideoId = loadedId
+            self.pendingVideoId = nil
+            self.assertAudioSession()
+            if dur > 0 { NowPlaying.shared.duration = dur }
+            self.setNowPlayingMetadata()
+            self.applyPendingResumeIfNeeded()
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard self.currentVideoId == loadedId else { return }
+                self.updateNowPlayingArtwork()
+                self.updateNowPlayingProgress()
+            }
+        }
+        audioEngine.onEndOfFile = { [weak self] isError in
+            guard let self, self.useNativeAudio else { return }
+            let stoppedVideoId = self.pendingVideoId ?? self.currentVideoId
+            self.pendingVideoId = nil
+            Log.player.debug("TRANSITION NATIVE_END isError=\(isError) stoppedVideoId=\(stoppedVideoId ?? "nil")")
+            if isError {
+                if stoppedVideoId != nil {
+                    Task { await PlaybackStateService.shared.stopTracking() }
+                }
+                self.currentVideoId = nil
+                self.playState.send(.stopped)
+                NowPlaying.shared.stopped(videoId: stoppedVideoId, isEof: false)
+            } else {
+                self.playState.send(.stopped)
+                NowPlaying.shared.stopped(videoId: stoppedVideoId, isEof: true)
+            }
+        }
     }
 
     deinit {
@@ -192,6 +264,8 @@ extension PlayerController {
         let isNewSong = prevVideoId != nil && videoId != prevVideoId
 
         desiredPlaying = true
+        PodcastPlayerController.shared.pauseForExternalSession()
+        setupRemoteCommands()
         assertAudioSession()
         loadedMuxedURL = nil
         loadedVideoOnlyURL = nil
@@ -205,6 +279,44 @@ extension PlayerController {
         NowPlaying.shared.isVideoMode = false
         NowPlaying.shared.isVideoReady = false
         if hasPresentedVideo { clearVideoLayer() }
+
+        // Preserve loudnessDb for offline/direct-local tracks from persisted FormatEntity.
+        if loudnessDb == nil, let videoId {
+            if let format = try? await DatabaseService.shared.fetchOne(FormatEntity.self, key: videoId),
+               let persistedLoudness = format.loudnessDb {
+                guard NowPlaying.shared.videoId == videoId else { return }
+                currentLoudnessDb = persistedLoudness
+            }
+        }
+
+        let isEdl = url.absoluteString.hasPrefix("edl://")
+        useNativeAudio = !isEdl
+
+        if useNativeAudio {
+            // Ensure mpv isn't holding an audio session/unit open in the background.
+            _ = withMpv { mpv in
+                ["stop"].withUnsafeCArg { mpv_command(mpv, $0) }
+            }
+            applyPlaybackSettings()
+            pendingVideoId = videoId
+            Log.player.info(
+                "TRANSITION play(native) videoId=\(videoId ?? "nil") isNewSong=\(isNewSong) "
+                    + "url=\(url.absoluteString.prefix(80))"
+            )
+            audioEngine.loadAndPlay(url: url.absoluteString)
+            if isNewSong {
+                await PlaybackStateService.shared.stopTracking()
+            }
+            if let videoId { await PlaybackStateService.shared.startTracking(videoId: videoId) }
+            playState.send(.playing)
+            NowPlaying.shared.isPlaying = true
+            NowPlaying.shared.currentTime = 0
+            NowPlaying.shared.duration = max(0, duration ?? 0)
+            setNowPlayingMetadata()
+            return
+        }
+
+        audioEngine.stop()
         let isReady = withMpv { _ in true } ?? false
         guard isReady else {
             Log.player.info("mpv not ready yet, parking URL for deferred load")
@@ -219,7 +331,7 @@ extension PlayerController {
         pendingVideoId = videoId
         let loadArguments = ["loadfile", url.absoluteString, "replace"]
         Log.player.info(
-            "TRANSITION play videoId=\(videoId ?? "nil") isNewSong=\(isNewSong) muxedActive=\(muxedActive) "
+            "TRANSITION play(mpv) videoId=\(videoId ?? "nil") isNewSong=\(isNewSong) muxedActive=\(muxedActive) "
                 + "url=\(url.absoluteString.prefix(80))"
         )
         let cmdResult = withMpv { mpv -> Int32 in
@@ -249,28 +361,57 @@ extension PlayerController {
         }
         pendingSeek = (time, Date().addingTimeInterval(1.5))
         NowPlaying.shared.currentTime = time
-        withMpv { mpv in
-            var val = time
-            let result = mpv_set_property(mpv, "time-pos", MPV_FORMAT_DOUBLE, &val)
-            if result < 0 { Log.player.error("seek failed: mpv error \(result)") }
+        if useNativeAudio {
+            audioEngine.seek(to: time)
+        } else {
+            withMpv { mpv in
+                var val = time
+                let result = mpv_set_property(mpv, "time-pos", MPV_FORMAT_DOUBLE, &val)
+                if result < 0 { Log.player.error("seek failed: mpv error \(result)") }
+            }
         }
         WidgetBridge.shared.syncPlayback(from: NowPlaying.shared)
     }
 
     func setPaused(_ paused: Bool) {
         desiredPlaying = !paused
+        if !paused {
+            PodcastPlayerController.shared.pauseForExternalSession()
+            setupRemoteCommands()
+        }
         let currentlyPaused = playState.value != .playing
         guard currentlyPaused != paused else {
             updateNowPlayingProgress()
             return
         }
-        withMpv { mpv in
-            var flag: Int32 = paused ? 1 : 0
-            mpv_set_property(mpv, "pause", MPV_FORMAT_FLAG, &flag)
+        if useNativeAudio {
+            audioEngine.setPaused(paused)
+        } else {
+            withMpv { mpv in
+                var flag: Int32 = paused ? 1 : 0
+                mpv_set_property(mpv, "pause", MPV_FORMAT_FLAG, &flag)
+            }
         }
         playState.send(paused ? .paused : .playing)
         NowPlaying.shared.isPlaying = !paused
         if !paused { assertAudioSession() }
+        updateNowPlayingProgress()
+        WidgetBridge.shared.syncPlayback(from: NowPlaying.shared)
+    }
+
+    func pauseForExternalSession() {
+        guard playState.value == .playing || desiredPlaying else { return }
+        desiredPlaying = false
+        if useNativeAudio {
+            audioEngine.setPaused(true)
+        } else {
+            withMpv { mpv in
+                var flag: Int32 = 1
+                mpv_set_property(mpv, "pause", MPV_FORMAT_FLAG, &flag)
+            }
+        }
+        playState.send(.paused)
+        NowPlaying.shared.isPlaying = false
         updateNowPlayingProgress()
         WidgetBridge.shared.syncPlayback(from: NowPlaying.shared)
     }
@@ -297,6 +438,7 @@ extension PlayerController {
 
     func applyPlayerVolume() {
         let vol = SettingsStore.shared.playerVolume
+        audioEngine.setVolume(vol)
         withMpv { mpv in
             var val = Double(vol * 100)
             mpv_set_property(mpv, "volume", MPV_FORMAT_DOUBLE, &val)
@@ -311,49 +453,71 @@ extension PlayerController {
         let gapless = settings.gaplessPlayback
         let norm = settings.audioNormalization
 
+        audioEngine.applyDSPSettings(
+            eqEnabled: eqEnabled,
+            gains: eqGains,
+            preampDb: settings.equalizerPreampDb,
+            normalizationDb: norm ? loudness : nil,
+            spatialMode: settings.spatialAudioMode
+        )
+
         let chain: String = {
             var filters: [String] = []
 
-            // 1. Preamp / headroom & loudness normalization before EQ
+            // 1. Preamp, loudness normalization & automatic anti-clipping headroom before EQ
             var totalGainDb = 0.0
-            var hasVolumeFilter = false
-            if eqEnabled, abs(settings.equalizerPreampDb) > 0.05 {
-                totalGainDb += settings.equalizerPreampDb
-                hasVolumeFilter = true
-            }
             if norm, let loudness, loudness.isFinite {
-                totalGainDb += max(-12, min(12, -14 - loudness))
-                hasVolumeFilter = true
+                // YouTube reports loudnessDb relative to its -14 LUFS target (e.g. +4 dB means
+                // 4 dB louder than target); if an absolute LUFS value (<= -12) is ever passed,
+                // convert relative to -14 LUFS. Cap positive makeup to +4 dB to protect peaks.
+                let normGain = loudness <= -12.0 ? (-14.0 - loudness) : -loudness
+                totalGainDb += max(-12.0, min(4.0, normGain))
             }
-            if hasVolumeFilter {
-                let clamped = max(-18, min(18, totalGainDb))
+            if eqEnabled {
+                let sampleRate = Double(Self.preferredOutputSampleRate())
+                let peakHeadroomDb = EqualizerDSP.recommendedHeadroomDb(gains: eqGains, sampleRate: sampleRate)
+                totalGainDb -= peakHeadroomDb
+                totalGainDb += settings.equalizerPreampDb
+            }
+            totalGainDb += settings.spatialAudioMode.headroomDb
+            if abs(totalGainDb) > 0.05 {
+                let clamped = max(-24.0, min(12.0, totalGainDb))
                 filters.append("volume=\(Self.fmt(clamped))dB")
             }
 
-            // 2. 10-band FIR equalizer
+            // 2. Minimum-phase 10-band IIR peaking biquad equalizer (zero pre-ringing)
             if eqEnabled {
-                let entries = zip(equalizerFrequencies, eqGains)
-                    .map { "entry(\(Self.fmt($0.0)),\(Self.fmt($0.1)))" }
-                    .joined(separator: ";")
-                if !entries.isEmpty {
-                    filters.append("firequalizer=gain_entry=\"\(entries)\"")
+                for index in equalizerFrequencies.indices {
+                    guard eqGains.indices.contains(index),
+                          equalizerQFactors.indices.contains(index) else { continue }
+                    let gain = eqGains[index]
+                    guard abs(gain) >= 0.05 else { continue }
+                    let freq = equalizerFrequencies[index]
+                    let q = equalizerQFactors[index]
+                    filters.append(
+                        "equalizer=f=\(Self.fmt(freq)):t=q:w=\(Self.fmt(q)):g=\(Self.fmt(gain)):transform=tdii"
+                    )
                 }
             }
 
-            // 3. Spatial sound (M/S width / crossfeed via pan, supported by MPVKit's libavfilter)
+            // 3. Spatial sound (normalized M/S crossfeed/width via pan, zero clipping)
             let spatialFilters = settings.spatialAudioMode.mpvFilters
             if !spatialFilters.isEmpty {
                 filters.append(contentsOf: spatialFilters)
             }
 
-            return filters.joined(separator: ",")
+            let graph = filters.joined(separator: ",")
+            return graph.isEmpty ? "" : "lavfi=[\(graph)]"
         }()
 
         withMpv { mpv in
             mpv_set_property_string(mpv, "gapless-audio", gapless ? "yes" : "no")
             let result = mpv_set_property_string(mpv, "af", chain.isEmpty ? "" : chain)
             if result < 0 {
-                Log.player.error("Failed to set af chain '\(chain)': mpv error \(result)")
+                Log.player.error("Failed to set af chain '\(chain)': mpv error \(result); clearing af")
+                mpv_set_property_string(mpv, "af", "")
+            } else {
+                Log.player.debug("Audio filter chain applied: \(chain.isEmpty ? "bypass" : chain)")
             }
         }
         applyPlayerVolume()
@@ -440,6 +604,17 @@ extension PlayerController {
         mpv_set_option_string(mpv, "demuxer-max-bytes", "32M")
         mpv_set_option_string(mpv, "demuxer-max-back-bytes", "16M")
         mpv_set_option_string(mpv, "gapless-audio", "yes")
+        mpv_set_option_string(mpv, "audio-channels", "stereo")
+        mpv_set_option_string(mpv, "audio-format", "float")
+        mpv_set_option_string(mpv, "audio-samplerate", "\(preferredOutputSampleRate())")
+        mpv_set_option_string(mpv, "audio-swresample-o", "filter_size=32,phase_shift=10,cutoff=0.98")
+        mpv_set_option_string(mpv, "replaygain", "no")
+        mpv_set_option_string(mpv, "volume-max", "100")
+    }
+
+    nonisolated private static func preferredOutputSampleRate() -> Int {
+        let hwRate = Int(AVAudioSession.sharedInstance().sampleRate.rounded())
+        return (44_100...192_000).contains(hwRate) ? hwRate : 48_000
     }
 
     nonisolated private static func applyPostInitProperties(_ mpv: OpaquePointer) {
@@ -480,6 +655,8 @@ extension PlayerController {
                 handleEndFile(event)
             case MPV_EVENT_VIDEO_RECONFIG:
                 handleVideoReconfig()
+            case MPV_EVENT_AUDIO_RECONFIG:
+                handleAudioReconfig()
             case MPV_EVENT_PLAYBACK_RESTART:
                 handlePlaybackRestart()
             default:
@@ -508,6 +685,7 @@ extension PlayerController {
     }
 
     nonisolated private func handleFileLoaded(_ mpv: OpaquePointer) {
+        guard !useNativeAudio else { return }
         var pauseFlag = Int32(1)
         mpv_get_property(mpv, "pause", MPV_FORMAT_FLAG, &pauseFlag)
         if pauseFlag != 0, desiredPlaying {
@@ -538,6 +716,7 @@ extension PlayerController {
     }
 
     nonisolated private func handlePropertyChange(_ event: UnsafeMutablePointer<mpv_event>) {
+        guard !useNativeAudio else { return }
         guard let prop = event.pointee.data?.load(as: mpv_event_property.self),
               let namePtr = prop.name else { return }
         let name = String(cString: namePtr)
@@ -584,9 +763,20 @@ extension PlayerController {
         }
     }
 
+    nonisolated private func handleAudioReconfig() {
+        guard !useNativeAudio else { return }
+        // libmpv's ao_audiounit resets AVAudioSession mode to .moviePlayback and strips
+        // .longFormAudio on output init; restore music playback (.default) immediately.
+        Task { @MainActor in
+            self.assertAudioSession()
+        }
+    }
+
     nonisolated private func handlePlaybackRestart() {
+        guard !useNativeAudio else { return }
         let flipPending = self.videoFlipAwaitingRestart
         Task { @MainActor in
+            self.assertAudioSession()
             guard flipPending else { return }
             let ok = self.muxedActive && NowPlaying.shared.videoId == self.muxedVideoId
             self.videoFlipAwaitingRestart = false
@@ -598,6 +788,7 @@ extension PlayerController {
     }
 
     nonisolated private func handleEndFile(_ event: UnsafeMutablePointer<mpv_event>) {
+        guard !useNativeAudio else { return }
         guard let data = event.pointee.data else { return }
         let endFile = data.load(as: mpv_event_end_file.self)
         let reason = endFile.reason
@@ -687,6 +878,8 @@ extension PlayerController {
                     loadedMuxedURL = url
                 }
                 guard NowPlaying.shared.videoId == videoId else { return }
+                audioEngine.stop()
+                useNativeAudio = false
                 setVideoTrack()
                 Log.player.debug("TRANSITION entering video mode videoId=\(videoId) url=\(url.prefix(80))")
                 muxedVideoId = videoId
@@ -702,6 +895,7 @@ extension PlayerController {
     }
 
     func ensureVideoAttached(videoId: String) async -> Bool {
+        if useNativeAudio { return false }
         if muxedActive, muxedVideoId == videoId { return true }
         if let task = videoAttachTask, videoAttachTaskId == videoId {
             return await task.value
@@ -953,8 +1147,26 @@ extension PlayerController {
     func assertAudioSession() {
         let session = AVAudioSession.sharedInstance()
         do {
-            if session.category != .playback || session.mode != .default {
-                try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
+            if session.preferredSampleRate != 48_000 {
+                try? session.setPreferredSampleRate(48_000)
+            }
+            if session.category != .playback
+                || session.mode != .default
+                || session.routeSharingPolicy != .longFormAudio {
+                let prevMode = session.mode.rawValue
+                do {
+                    try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
+                    Log.player.debug("AudioSession asserted: category=.playback mode=.default policy=.longFormAudio (was mode=\(prevMode))")
+                } catch {
+                    // Route-sharing policy changes can fail while RemoteIO is actively running;
+                    // still force mode=.default so iOS does not stay in moviePlayback tuning.
+                    if session.mode != .default {
+                        try session.setMode(.default)
+                        Log.player.debug("AudioSession fallback mode=.default asserted (was mode=\(prevMode))")
+                    } else {
+                        Log.player.debug("AudioSession policy update skipped while active: \(error.localizedDescription)")
+                    }
+                }
             }
             try session.setActive(true)
         } catch {
@@ -1041,6 +1253,13 @@ extension PlayerController {
         }
         if reason == .newDeviceAvailable || reason == .oldDeviceUnavailable || reason == .override {
             Task { @MainActor in
+                if self.desiredPlaying || self.playState.value == .playing {
+                    self.assertAudioSession()
+                }
+                let targetRate = Self.preferredOutputSampleRate()
+                self.withMpv { mpv in
+                    mpv_set_property_string(mpv, "audio-samplerate", "\(targetRate)")
+                }
                 let settings = SettingsStore.shared
                 if settings.equalizerPerOutputEnabled {
                     settings.applyEqualizerProfileIfNeeded(for: AudioOutputRoute.current())
@@ -1059,19 +1278,29 @@ extension PlayerController {
         let np = NowPlaying.shared
         nowPlayingInfo.removeAll()
 
-        let liveDur = withMpv { mpv in
-            var val = Double(0)
-            mpv_get_property(mpv, "duration", MPV_FORMAT_DOUBLE, &val)
-            return val
-        } ?? 0
+        let liveDur: Double
+        if useNativeAudio {
+            liveDur = audioEngine.duration
+        } else {
+            liveDur = withMpv { mpv in
+                var val = Double(0)
+                mpv_get_property(mpv, "duration", MPV_FORMAT_DOUBLE, &val)
+                return val
+            } ?? 0
+        }
         let duration = liveDur > 0 ? liveDur : np.duration
         if duration > 0 { np.duration = duration }
 
-        let livePos = withMpv { mpv in
-            var val = Double(0)
-            mpv_get_property(mpv, "time-pos", MPV_FORMAT_DOUBLE, &val)
-            return val
-        } ?? 0
+        let livePos: Double
+        if useNativeAudio {
+            livePos = audioEngine.currentTime
+        } else {
+            livePos = withMpv { mpv in
+                var val = Double(0)
+                mpv_get_property(mpv, "time-pos", MPV_FORMAT_DOUBLE, &val)
+                return val
+            } ?? 0
+        }
         let elapsed = livePos > 0 ? livePos : np.currentTime
 
         nowPlayingInfo[MPMediaItemPropertyTitle] = np.title
@@ -1116,14 +1345,19 @@ extension PlayerController {
         let np = NowPlaying.shared
         MPNowPlayingInfoCenter.default().playbackState = np.isPlaying ? .playing : .paused
 
-        let props: (dur: Double, pos: Double)? = withMpv { mpv in
-            var dur = Double(0)
-            mpv_get_property(mpv, "duration", MPV_FORMAT_DOUBLE, &dur)
-            var pos = Double(0)
-            mpv_get_property(mpv, "time-pos", MPV_FORMAT_DOUBLE, &pos)
-            return (dur, pos)
+        let rawProps: (dur: Double, pos: Double)?
+        if useNativeAudio {
+            rawProps = (audioEngine.duration > 0 ? audioEngine.duration : np.duration, audioEngine.currentTime)
+        } else {
+            rawProps = withMpv { mpv in
+                var dur = Double(0)
+                mpv_get_property(mpv, "duration", MPV_FORMAT_DOUBLE, &dur)
+                var pos = Double(0)
+                mpv_get_property(mpv, "time-pos", MPV_FORMAT_DOUBLE, &pos)
+                return (dur, pos)
+            }
         }
-        guard var props, props.dur > 0 else { return }
+        guard var props = rawProps, props.dur > 0 else { return }
 
         if let seek = pendingSeek {
             if abs(props.pos - seek.target) > 1, Date() < seek.deadline {
@@ -1166,6 +1400,21 @@ extension PlayerController {
             PlayerController.shared.setupRemoteCommands()
             Log.player.info("REMOTE_COMMANDS registerRemoteControlSupport completed")
         }
+    }
+
+    func releaseRemoteCommands() {
+        guard isRemoteCommandsConfigured else { return }
+        isRemoteCommandsConfigured = false
+        let center = MPRemoteCommandCenter.shared()
+        for target in remoteCommandTargets {
+            center.playCommand.removeTarget(target)
+            center.pauseCommand.removeTarget(target)
+            center.togglePlayPauseCommand.removeTarget(target)
+            center.nextTrackCommand.removeTarget(target)
+            center.previousTrackCommand.removeTarget(target)
+            center.changePlaybackPositionCommand.removeTarget(target)
+        }
+        remoteCommandTargets.removeAll()
     }
 
     fileprivate func setupRemoteCommands() {

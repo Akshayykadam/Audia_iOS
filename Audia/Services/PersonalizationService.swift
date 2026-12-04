@@ -277,11 +277,15 @@ actor PersonalizationService {
         do {
             let json = try await innerTube.browse(browseId: "FEmusic_liked_playlists")
             let playlists = LibraryBrowseParser.parsePlaylists(from: json)
-            let items = playlists.map {
-                YTItem.playlist(PlaylistItem(
-                    id: $0.browseId, title: $0.title,
-                    author: nil, thumbnailUrl: $0.thumbnailUrl,
-                    songCount: $0.songCount
+            let items: [YTItem] = playlists.compactMap { pl in
+                let t = pl.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if pl.browseId == "SE" || pl.browseId == "VLSE" || pl.browseId.hasPrefix("MPSP") || t == "episodes for later" {
+                    return nil
+                }
+                return YTItem.playlist(PlaylistItem(
+                    id: pl.browseId, title: pl.title,
+                    author: nil, thumbnailUrl: pl.thumbnailUrl,
+                    songCount: pl.songCount
                 ))
             }
             return .accountPlaylists(items: items)

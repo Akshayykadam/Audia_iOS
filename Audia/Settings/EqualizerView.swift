@@ -371,9 +371,8 @@ struct EqualizerView: View {
                     Haptics.selection()
                 }
                 gains[0] = clamped
-                gains[1] = (clamped * 0.85).rounded()
-                gains[2] = (clamped * 0.55).rounded()
-                gains[3] = (clamped * 0.25).rounded()
+                gains[1] = (clamped * 0.75).rounded()
+                gains[2] = (clamped * 0.25).rounded()
                 applyMacroBands(gains, settings: settings)
             }
         )
@@ -395,8 +394,8 @@ struct EqualizerView: View {
                 } else {
                     Haptics.selection()
                 }
-                gains[6] = (clamped * 0.35).rounded()
-                gains[7] = (clamped * 0.65).rounded()
+                gains[6] = (clamped * 0.25).rounded()
+                gains[7] = (clamped * 0.60).rounded()
                 gains[8] = (clamped * 0.85).rounded()
                 gains[9] = clamped
                 applyMacroBands(gains, settings: settings)
@@ -514,7 +513,7 @@ struct EqualizerView: View {
                     }
                 }
 
-                Text("Adjust overall loudness or reduce clipping when boosting bass.")
+                Text("Auto-headroom prevents clipping when boosting; adjust Volume Boost for overall loudness.")
                     .font(.satoshi(size: 13, weight: .regular))
                     .foregroundStyle(AudiaTheme.textSecondary)
                     .padding(.horizontal, 14)

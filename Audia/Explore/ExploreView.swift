@@ -5,110 +5,47 @@
 
 import SwiftUI
 
-struct ExploreView: View {
-    @State private var viewModel = ExploreViewModel()
-    @ObservedObject private var router = AppRouter.shared
-
-    @State private var pendingRoute: DetailRoute?
-
-    var body: some View {
-        NavigationStack(path: $router.explorePath) {
-            ZStack(alignment: .top) {
-                content
-
-                TabHeaderView(
-                    title: "Explore",
-                    onAccount: { router.explorePath.append(DetailRoute.settings) }
-                )
-            }
-            .frame(maxHeight: .infinity, alignment: .top)
-            .audiaScreenBackground()
-            .toolbar(.hidden, for: .navigationBar)
-            .detailRouteDestinations()
-            .onChange(of: pendingRoute) { _, route in
-                if let route {
-                    router.explorePath.append(route)
-                    pendingRoute = nil
-                }
-            }
-            .onAppear { viewModel.load() }
-            .task(id: viewModel.sections.count) {
-                let urls = viewModel.sections
-                    .flatMap(\.items)
-                    .compactMap(\.thumbnailUrl)
-                    .compactMap(URL.init)
-                await ImagePreloader.shared.preload(urls)
-            }
-        }
-    }
-
-    // MARK: - Content
-
-    @ViewBuilder
-    private var content: some View {
-        switch viewModel.phase {
-        case .idle, .loading:
-            ExploreSkeletonView()
-        case .loaded:
-            sectionsList
-        case .empty:
-            ContentUnavailableView(
-                "Nothing to explore",
-                systemImage: "flame",
-                description: Text("Try again later.")
-            )
-        case .failed:
-            ContentUnavailableView(
-                "Explore failed",
-                systemImage: "exclamationmark.triangle",
-                description: Text("Couldn't load Explore. Pull to retry.")
-            )
-        }
-    }
-
-    private var sectionsList: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                Color.clear.frame(height: 62)
-                ExploreSectionsList(sections: viewModel.sections, pendingRoute: $pendingRoute)
-            }
-            .appBottomClearance(isRootTab: true)
-        }
-        .scrollIndicators(.automatic)
-        .miniPlayerTracksScroll()
-        .refreshable { await viewModel.refresh() }
-    }
-}
-
 // MARK: - Shared section list
 
-/// Renders Explore sections (song grids, card carousels, mood grids).
-/// Shared by the Explore tab and mood category pages.
+/// Renders mood category sections (song grids, card carousels, mood grids).
 struct ExploreSectionsList: View {
     @Environment(SettingsStore.self) private var settings
-    @ObservedObject private var router = AppRouter.shared
     var sections: [ExploreSection]
     var pendingRoute: Binding<DetailRoute?>
 
     private var visibleSections: [ExploreSection] {
         var result = sections
+
         if settings.audioOnlyMode {
             result = result
                 .filter { !$0.title.localizedCaseInsensitiveContains("video") }
                 .map { section in
-                    ExploreSection(
-                        title: section.title,
-                        kind: section.kind,
-                        items: section.items.filter { !$0.isMusicVideo },
-                        moods: section.moods
-                    )
+                    var copy = section
+                    copy.items = section.items.filter { !$0.isMusicVideo }
+                    return copy
                 }
-                .filter { !$0.items.isEmpty || !$0.moods.isEmpty }
         }
-        return result.filter {
-            let t = $0.title.lowercased()
-            return !t.contains("song mix") && !t.contains("song mixes") && !t.contains("mixed for you")
+
+        if settings.hideExplicit {
+            result = result.map { section in
+                var copy = section
+                copy.items = section.items.filter { item in
+                    switch item {
+                    case .song(let s) where s.isExplicit: return false
+                    case .album(let a) where a.isExplicit: return false
+                    default: return true
+                    }
+                }
+                return copy
+            }
         }
+
+        return result
+            .filter { !$0.items.isEmpty || !$0.moods.isEmpty }
+            .filter {
+                let t = $0.title.lowercased()
+                return !t.contains("song mix") && !t.contains("song mixes") && !t.contains("mixed for you")
+            }
     }
 
     var body: some View {
@@ -124,12 +61,6 @@ struct ExploreSectionsList: View {
                 }
             }
         }
-        .onAppear {
-            Log.explore.debug(
-                "Render sections: " +
-                sections.map { "\($0.title)(\($0.kind)):\($0.items.count)" }.joined(separator: ", ")
-            )
-        }
     }
 
     // MARK: - Rows
@@ -138,12 +69,7 @@ struct ExploreSectionsList: View {
     private func songGrid(_ section: ExploreSection) -> some View {
         HorizontalSection(title: section.title) {
             LazyHGrid(
-                rows: [
-                    GridItem(.flexible(), spacing: 0),
-                    GridItem(.flexible(), spacing: 0),
-                    GridItem(.flexible(), spacing: 0),
-                    GridItem(.flexible(), spacing: 0)
-                ],
+                rows: Array(repeating: GridItem(.fixed(60), spacing: 0), count: 4),
                 spacing: 12
             ) {
                 ForEach(section.items, id: \.id) { item in
@@ -153,6 +79,7 @@ struct ExploreSectionsList: View {
                     .frame(width: 320, alignment: .leading)
                 }
             }
+            .padding(.horizontal, -DesignTokens.screenHPadding)
         }
     }
 
@@ -160,7 +87,7 @@ struct ExploreSectionsList: View {
 
     private func cardsCarousel(_ section: ExploreSection) -> some View {
         HorizontalSection(title: section.title) {
-            HStack(alignment: .top, spacing: 12) {
+            LazyHStack(alignment: .top, spacing: 12) {
                 ForEach(section.items, id: \.id) { item in
                     YouTubeGridItemView(item: item, onTap: {
                         openItem(item)
@@ -174,15 +101,13 @@ struct ExploreSectionsList: View {
 
     private func moodsGrid(_ section: ExploreSection) -> some View {
         HorizontalSection(title: section.title) {
-            // Two-row grid scrolling horizontally: all 50+ moods reachable
-            // without a dominating vertical wall.
             LazyHGrid(
                 rows: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
                 spacing: 10
             ) {
                 ForEach(section.moods) { mood in
                     Button {
-                        router.explorePath.append(.mood(mood))
+                        AppRouter.shared.open(.mood(mood))
                     } label: {
                         MoodCardView(mood: mood)
                     }
@@ -198,47 +123,200 @@ struct ExploreSectionsList: View {
         YTItemRouter.route(
             item,
             playSong: { PlaybackQueue.playSingleWithRadio($0, log: Log.explore) },
-            appendRoute: { router.explorePath.append($0) }
+            appendRoute: { AppRouter.shared.open($0) }
         )
+    }
+}
+
+// MARK: - Floating Liquid Glass Header
+
+private struct MoodFloatingHeader: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button {
+                Haptics.light()
+                dismiss()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.satoshi(size: 17, weight: .semibold))
+                    .foregroundStyle(AudiaTheme.textPrimary)
+                    .frame(width: 40, height: 40)
+                    .contentShape(Circle())
+                    .audiaGlassCircle()
+            }
+            .buttonStyle(BouncyScaleButtonStyle(scale: 0.9))
+            .accessibilityLabel("Back")
+
+            Text(LocalizedStringKey(title))
+                .font(.satoshi(size: 18, weight: .bold))
+                .foregroundStyle(AudiaTheme.textPrimary)
+                .lineLimit(1)
+                .padding(.horizontal, 16)
+                .frame(height: 40)
+                .audiaGlassCapsule(isInteractive: false)
+
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(alignment: .top) {
+            LinearGradient(
+                stops: [
+                    .init(color: AudiaTheme.background, location: 0.0),
+                    .init(color: AudiaTheme.background.opacity(0.92), location: 0.48),
+                    .init(color: AudiaTheme.background.opacity(0.55), location: 0.78),
+                    .init(color: AudiaTheme.background.opacity(0), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 135)
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+// MARK: - All Moods & Genres
+
+/// Full-screen searchable 2-column grid of all moods & genres.
+struct AllMoodsView: View {
+    let moods: [MoodItem]
+
+    @State private var query = ""
+    @State private var thumbnails: [String: String] = SearchViewModel.sharedMoodThumbnails
+
+    private var filteredMoods: [MoodItem] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return moods }
+        return moods.filter { $0.title.localizedCaseInsensitiveContains(trimmed) }
+    }
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10)
+    ]
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 10) {
+                    ForEach(filteredMoods) { mood in
+                        Button {
+                            AppRouter.shared.open(.mood(mood))
+                        } label: {
+                            MoodCardView(mood: mood, thumbnailUrl: thumbnails[mood.id])
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(SpringPressButtonStyle())
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .appBottomClearance()
+            }
+            .contentMargins(.top, 62, for: .scrollContent)
+            .scrollIndicators(.automatic)
+            .miniPlayerTracksScroll()
+            .task {
+                let missing = moods.filter { thumbnails[$0.id] == nil }
+                guard !missing.isEmpty else { return }
+                var loaded: [String: String] = [:]
+                await withTaskGroup(of: (String, String?).self) { group in
+                    for mood in missing {
+                        group.addTask {
+                            let url = await SearchViewModel.fetchWikimediaThumbnail(for: mood.title)
+                            return (mood.id, url)
+                        }
+                    }
+                    for await (id, url) in group {
+                        if let url {
+                            loaded[id] = url
+                        }
+                        if loaded.count % 10 == 0 {
+                            SearchViewModel.saveThumbnailsToCache(loaded)
+                            thumbnails = SearchViewModel.sharedMoodThumbnails
+                        }
+                    }
+                }
+                if !loaded.isEmpty {
+                    SearchViewModel.saveThumbnailsToCache(loaded)
+                    thumbnails = SearchViewModel.sharedMoodThumbnails
+                }
+            }
+
+            MoodFloatingHeader(title: "Moods & Genres")
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .audiaScreenBackground()
     }
 }
 
 // MARK: - Mood detail
 
-/// Full mood/genre category page: songs grid, playlists, videos, albums.
+/// Full mood/genre category page: quick-play radio bar, songs grid, playlists, videos, albums.
 struct MoodDetailView: View {
     let mood: MoodItem
 
+    @Environment(SettingsStore.self) private var settings
     @State private var sections: [ExploreSection]?
     @State private var pendingRoute: DetailRoute?
 
+    private var moodSongs: [SongItem] {
+        guard let sections else { return [] }
+        return sections.flatMap { ExploreViewModel.extractSongs(from: $0.items) }
+    }
+
     var body: some View {
-        Group {
-            if let sections {
-                if sections.isEmpty {
-                    ContentUnavailableView(
-                        "Nothing here",
-                        systemImage: "square.grid.2x2",
-                        description: Text("Nothing found for \(mood.title).")
-                    )
-                } else {
-                    ScrollView {
-                        ExploreSectionsList(sections: sections, pendingRoute: $pendingRoute)
+        ZStack(alignment: .top) {
+            Group {
+                if let sections {
+                    if sections.isEmpty {
+                        ContentUnavailableView(
+                            "Nothing here",
+                            systemImage: "square.grid.2x2",
+                            description: Text("Nothing found for \(mood.title).")
+                        )
+                    } else {
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 8) {
+                                if !moodSongs.isEmpty {
+                                    moodPlayBar
+                                }
+
+                                ExploreSectionsList(
+                                    sections: sections,
+                                    pendingRoute: $pendingRoute
+                                )
+                            }
                             .appBottomClearance()
+                        }
+                        .contentMargins(.top, 62, for: .scrollContent)
+                        .scrollIndicators(.automatic)
+                        .miniPlayerTracksScroll()
+                        .task(id: sections.count) {
+                            let urls = sections
+                                .flatMap(\.items)
+                                .compactMap(\.thumbnailUrl)
+                                .compactMap(URL.init)
+                            await ImagePreloader.shared.preload(urls)
+                        }
                     }
-                    .scrollIndicators(.automatic)
-                    .miniPlayerTracksScroll()
+                } else {
+                    MoodDetailSkeletonView()
                 }
-            } else {
-                MoodDetailSkeletonView()
             }
+
+            MoodFloatingHeader(title: mood.title)
         }
-        .navigationTitle(mood.title)
-        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .navigationBar)
         .audiaScreenBackground()
         .onChange(of: pendingRoute) { _, route in
             if let route {
-                AppRouter.shared.explorePath.append(route)
+                AppRouter.shared.open(route)
                 pendingRoute = nil
             }
         }
@@ -246,59 +324,47 @@ struct MoodDetailView: View {
             sections = await ExploreViewModel.loadMoodDetail(mood)
         }
     }
-}
 
-// MARK: - Explore tab skeleton
-
-/// Loading placeholder mirroring the Explore tab: album cards (title only),
-/// the 2-row moods grid, then a vertical Trending song list — the same
-/// shimmer animation as Home, composed for this layout.
-private struct ExploreSkeletonView: View {
-    var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 2) {
-                Color.clear.frame(height: 62)
-                VStack(alignment: .leading, spacing: 0) {
-                    ShimmerSectionTitle(width: 220)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(alignment: .top, spacing: 12) {
-                            ForEach(0..<5, id: \.self) { _ in
-                                ShimmerCard(showsSubtitle: false)
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 4)
-                    }
+    private var moodPlayBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                Haptics.light()
+                if let first = moodSongs.randomElement() {
+                    PlaybackQueue.startRadio(for: first)
                 }
-                VStack(alignment: .leading, spacing: 0) {
-                    ShimmerSectionTitle(width: 160)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHGrid(
-                            rows: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
-                            spacing: 10
-                        ) {
-                            ForEach(0..<10, id: \.self) { _ in
-                                ShimmerBlock(width: 158, height: 60, radius: 16)
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 4)
-                    }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(.system(size: 14, weight: .bold))
+                    Text("Play \(mood.title) Radio")
+                        .font(.satoshi(size: 14.5, weight: .bold))
                 }
-                VStack(alignment: .leading, spacing: 0) {
-                    ShimmerSectionTitle(width: 120)
-                    VStack(spacing: 0) {
-                        ForEach(0..<6, id: \.self) { _ in
-                            ShimmerRow()
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 6)
-                        }
-                    }
-                }
+                .foregroundStyle(AudiaTheme.textPrimary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 11)
+                .background(AudiaTheme.surfaceVariant, in: Capsule())
             }
-            .padding(.bottom, 16)
+            .buttonStyle(SpringPressButtonStyle())
+
+            Button {
+                Haptics.light()
+                PlaybackQueue.playShuffled(moodSongs, log: Log.explore, context: "Shuffle \(mood.title)")
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "shuffle")
+                        .font(.system(size: 14, weight: .bold))
+                    Text("Shuffle")
+                        .font(.satoshi(size: 14.5, weight: .semibold))
+                }
+                .foregroundStyle(AudiaTheme.textPrimary)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 11)
+                .background(AudiaTheme.surfaceVariant, in: Capsule())
+            }
+            .buttonStyle(SpringPressButtonStyle())
         }
-        .scrollIndicators(.hidden)
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
     }
 }
 

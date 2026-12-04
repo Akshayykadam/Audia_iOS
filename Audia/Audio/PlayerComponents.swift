@@ -110,7 +110,7 @@ struct PlaybackControlsRow: View {
             }) {
                 Image(systemName: playbackMode.iconName)
                     .font(.satoshi(size: 19, weight: .semibold))
-                    .foregroundStyle(playbackMode.isActive ? AudiaTheme.primary : AudiaTheme.textSecondary)
+                    .foregroundStyle(playbackMode.isActive ? AudiaTheme.primary : Color.primary.opacity(0.76))
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 44, height: 44)
             }
@@ -159,7 +159,7 @@ struct PlaybackControlsRow: View {
             }) {
                 Image(systemName: "list.bullet")
                     .font(.satoshi(size: 20, weight: .semibold))
-                    .foregroundStyle(AudiaTheme.textSecondary)
+                    .foregroundStyle(Color.primary.opacity(0.76))
                     .frame(width: 44, height: 44)
             }
             .buttonStyle(BouncyScaleButtonStyle(scale: 0.85))

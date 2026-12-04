@@ -11,66 +11,68 @@ struct ContentView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var router = AppRouter.shared
     @State private var nowPlaying = NowPlaying.shared
+    @State private var podcastPlayer = PodcastPlayerController.shared
     @State private var syncPlay = SyncPlayManager.shared
     @State private var selectedTab = 0
+    @State private var visitedTabs: Set<Int> = [0]
     @State private var isExpanded = false
     @State private var scrollState = MiniPlayerScrollState()
+
+    private var shouldShowPodcastMiniPlayer: Bool {
+        guard podcastPlayer.currentEpisode != nil else { return false }
+        if selectedTab == 2 || podcastPlayer.isActiveAudioSession { return true }
+        return !nowPlaying.isBarPresented
+    }
 
     var body: some View {
         GeometryReader { proxy in
             let bottomInset = proxy.safeAreaInsets.bottom
 
-            ZStack(alignment: .bottom) {
-                if #available(iOS 26.0, *) {
-                    TabView(selection: $selectedTab) {
-                        Tab(value: 0) {
-                            HomeScreenView()
-                                .toolbarVisibility(router.isAtRootTab ? .visible : .hidden, for: .tabBar)
-                        } label: {
-                            Image(systemName: selectedTab == 0 ? "house.fill" : "house")
-                        }
+            ZStack {
+                ZStack {
+                    HomeScreenView()
+                        .opacity(selectedTab == 0 ? 1 : 0)
+                        .allowsHitTesting(selectedTab == 0)
 
-                        Tab(value: 2) {
-                            ExploreView()
-                                .toolbarVisibility(router.isAtRootTab ? .visible : .hidden, for: .tabBar)
-                        } label: {
-                            Image(systemName: selectedTab == 2 ? "square.grid.2x2.fill" : "square.grid.2x2")
-                        }
-
-                        Tab(value: 3) {
-                            LibraryView()
-                                .toolbarVisibility(router.isAtRootTab ? .visible : .hidden, for: .tabBar)
-                        } label: {
-                            Image(systemName: "music.note.list")
-                        }
-                    }
-                    .tint(settings.accentName == AccentPreset.all.first?.name ? (colorScheme == .dark ? Color.white : Color(red: 0.06, green: 0.06, blue: 0.06)) : settings.accentColor)
-                    .background(TabBarSmoothTransitionInstaller())
-                } else {
-                    ZStack {
-                        HomeScreenView()
-                            .opacity(selectedTab == 0 ? 1 : 0)
-                            .allowsHitTesting(selectedTab == 0)
-
+                    if visitedTabs.contains(1) || selectedTab == 1 {
                         SearchView()
                             .opacity(selectedTab == 1 ? 1 : 0)
                             .allowsHitTesting(selectedTab == 1)
+                    }
 
-                        ExploreView()
+                    if visitedTabs.contains(2) || selectedTab == 2 {
+                        PodcastsView()
                             .opacity(selectedTab == 2 ? 1 : 0)
                             .allowsHitTesting(selectedTab == 2)
+                    }
 
+                    if visitedTabs.contains(3) || selectedTab == 3 {
                         LibraryView()
                             .opacity(selectedTab == 3 ? 1 : 0)
                             .allowsHitTesting(selectedTab == 3)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(AudiaTheme.background.ignoresSafeArea())
                 }
-
-                // Floating 72pt Mini Player above the tab bar (and on detail pages)
+                .animation(.easeInOut(duration: 0.16), value: selectedTab)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(AudiaTheme.background.ignoresSafeArea())
+            }
+            .overlay(alignment: .bottom) {
+                // Floating 72pt Mini Player above the detached-Search Liquid Glass tab bar
                 VStack(spacing: 8) {
-                    if nowPlaying.isBarPresented {
+                    if shouldShowPodcastMiniPlayer {
+                        PodcastMiniPlayerBar {
+                            UIApplication.shared.sendAction(
+                                #selector(UIResponder.resignFirstResponder),
+                                to: nil,
+                                from: nil,
+                                for: nil
+                            )
+                            withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                                podcastPlayer.isFullPlayerPresented = true
+                            }
+                        }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if nowPlaying.isBarPresented {
                         MiniPlayerBarView(overrideColorScheme: colorScheme, onExpand: {
                             UIApplication.shared.sendAction(
                                 #selector(UIResponder.resignFirstResponder),
@@ -85,31 +87,35 @@ struct ContentView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
 
-                    if #unavailable(iOS 26.0) {
-                        if router.isAtRootTab {
-                            AudiaSolidTabBar(selectedTab: $selectedTab)
-                                .transition(.move(edge: .bottom).combined(with: .opacity))
-                        }
+                    if router.isAtRootTab {
+                        AudiaSolidTabBar(selectedTab: $selectedTab)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
                 .padding(.bottom, {
-                    if #available(iOS 26.0, *) {
-                        if router.isAtRootTab {
-                            return bottomInset > 0 ? bottomInset + 64 : 74
-                        }
-                        return bottomInset > 0 ? bottomInset + 6 : 14
-                    } else {
-                        let controlsBottomPadding: CGFloat = bottomInset > 0 ? 18 : 10
-                        return router.isAtRootTab ? controlsBottomPadding : (bottomInset > 0 ? bottomInset + 6 : 14)
-                    }
+                    let controlsBottomPadding: CGFloat = bottomInset > 0 ? 18 : 10
+                    return router.isAtRootTab ? controlsBottomPadding : (bottomInset > 0 ? bottomInset + 6 : 14)
                 }())
                 .animation(.spring(response: 0.35, dampingFraction: 0.85), value: router.isAtRootTab)
+                .ignoresSafeArea(.keyboard, edges: .bottom)
             }
             .ignoresSafeArea(edges: .bottom)
         }
         .toggleStyle(.amoled)
         .overlay {
-            if isExpanded {
+            if podcastPlayer.isFullPlayerPresented {
+                PodcastFullPlayerView(
+                    onCollapse: {
+                        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                            podcastPlayer.isFullPlayerPresented = false
+                        }
+                    },
+                    onOpenShow: { showBrowseId in
+                        router.open(.podcast(browseId: showBrowseId))
+                    }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if isExpanded {
                 FullPlayerView(onCollapse: {
                     withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
                         isExpanded = false
@@ -121,6 +127,7 @@ struct ContentView: View {
         .environment(scrollState)
         .onAppear { AppRouter.shared.selectedTabIndex = selectedTab }
         .onChange(of: selectedTab) { oldValue, newValue in
+            visitedTabs.insert(newValue)
             if oldValue != newValue {
                 Haptics.selection()
             }
@@ -137,6 +144,7 @@ struct ContentView: View {
             if route != nil {
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
                     isExpanded = false
+                    podcastPlayer.isFullPlayerPresented = false
                 }
             }
         }
@@ -210,15 +218,17 @@ struct AudiaSolidTabBar: View {
 
     private let pillTabs: [(index: Int, title: String, icon: String, selectedIcon: String)] = [
         (0, "Home", "house", "house.fill"),
-        (2, "Explore", "square.grid.2x2", "square.grid.2x2.fill"),
-        (3, "Library", "music.note.list", "music.note.list")
+        (2, "Podcasts", "asset:PodcastIcon", "asset:PodcastIconFill"),
+        (3, "Library", "rectangle.stack", "rectangle.stack.fill")
     ]
-    private let itemWidth: CGFloat = 64
+    private let itemWidth: CGFloat = 74
     private let itemSpacing: CGFloat = 4
     private let pillPadding: CGFloat = 5
 
     private var activeTint: Color {
-        settings.accentName == AccentPreset.all.first?.name ? AudiaTheme.primary : settings.accentColor
+        settings.accentName == AccentPreset.all.first?.name
+            ? (colorScheme == .dark ? Color.white : Color(red: 0.06, green: 0.06, blue: 0.06))
+            : settings.accentColor
     }
 
     private var selectedSlot: Int? {
@@ -242,13 +252,13 @@ struct AudiaSolidTabBar: View {
     }
 
     private var tabBarContent: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             ZStack(alignment: .leading) {
                 // Real iOS 26 Liquid Glass base bar (sized by invisible slot placeholders so icons stay on top & bubble isn't clipped)
                 HStack(spacing: itemSpacing) {
                     ForEach(pillTabs, id: \.index) { _ in
                         Color.clear
-                            .frame(width: itemWidth, height: 44)
+                            .frame(width: itemWidth, height: 48)
                     }
                 }
                 .padding(pillPadding)
@@ -259,7 +269,7 @@ struct AudiaSolidTabBar: View {
                 if let offsetX = sliderOffsetX {
                     let isDragging = dragLocationX != nil
                     let lensWidth = itemWidth + (isDragging ? 14 : 2)
-                    let lensHeight: CGFloat = isDragging ? 60 : 44
+                    let lensHeight: CGFloat = isDragging ? 64 : 48
                     Capsule(style: .continuous)
                         .fill(
                             LinearGradient(
@@ -345,15 +355,28 @@ struct AudiaSolidTabBar: View {
         return min(max(0, slot), pillTabs.count - 1)
     }
 
+    @ViewBuilder
     private func tabIcon(slot: Int, title: String, icon: String, selectedIcon: String) -> some View {
         let isSelected = selectedSlot == slot
-        return Image(systemName: isSelected ? selectedIcon : icon)
-            .font(.system(size: 22, weight: isSelected ? .semibold : .medium))
-            .foregroundStyle(isSelected ? activeTint : AudiaTheme.textSecondary)
-            .frame(width: itemWidth, height: 44)
-            .contentShape(Rectangle())
-            .accessibilityLabel(title)
-            .accessibilityAddTraits(.isButton)
+        let name = isSelected ? selectedIcon : icon
+        Group {
+            if name.hasPrefix("asset:") {
+                let assetName = String(name.dropFirst(6))
+                Image(assetName)
+                    .renderingMode(.template)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 26, height: 26)
+            } else {
+                Image(systemName: name)
+                    .font(.system(size: 22, weight: isSelected ? .semibold : .medium))
+            }
+        }
+        .foregroundStyle(isSelected ? activeTint : AudiaTheme.textSecondary)
+        .frame(width: itemWidth, height: 48)
+        .contentShape(Rectangle())
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(.isButton)
     }
 
     private var searchCircleButton: some View {
@@ -369,7 +392,7 @@ struct AudiaSolidTabBar: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 21, weight: isSelected ? .bold : .semibold))
                 .foregroundStyle(isSelected ? activeTint : AudiaTheme.textPrimary)
-                .frame(width: 54, height: 54)
+                .frame(width: 58, height: 58)
                 .background {
                     if isSelected {
                         Circle()
@@ -377,7 +400,7 @@ struct AudiaSolidTabBar: View {
                     }
                 }
                 .contentShape(Circle())
-                .audiaGlassCircle()
+                .audiaGlassCircle(isActive: isSelected, isInteractive: true)
                 .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.45 : 0.10), radius: 16, y: 6)
         }
         .buttonStyle(BouncyScaleButtonStyle(scale: 0.90))
@@ -388,86 +411,3 @@ struct AudiaSolidTabBar: View {
 #Preview {
     ContentView()
 }
-
-@available(iOS 26.0, *)
-private struct MiniPlayerAccessoryWrapper: View {
-    let appColorScheme: ColorScheme
-    let onExpand: () -> Void
-    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
-
-    var body: some View {
-        MiniPlayerBarView(
-            isAccessory: true,
-            isCompactInline: placement == .inline,
-            overrideColorScheme: appColorScheme,
-            onExpand: onExpand
-        )
-    }
-}
-
-#if canImport(UIKit)
-private struct TabBarSmoothTransitionInstaller: UIViewRepresentable {
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        view.isUserInteractionEnabled = false
-        view.backgroundColor = .clear
-        attachDelegate(from: view, coordinator: context.coordinator)
-        return view
-    }
-
-    func updateUIView(_ uiView: UIView, context: Context) {
-        attachDelegate(from: uiView, coordinator: context.coordinator)
-    }
-
-    private func attachDelegate(from view: UIView, coordinator: Coordinator) {
-        DispatchQueue.main.async {
-            guard let tbc = findTabBarController(from: view) else { return }
-            if tbc.delegate !== coordinator {
-                coordinator.previousDelegate = tbc.delegate
-                tbc.delegate = coordinator
-            }
-        }
-    }
-
-    private func findTabBarController(from view: UIView) -> UITabBarController? {
-        var responder: UIResponder? = view
-        while let next = responder?.next {
-            if let tbc = next as? UITabBarController { return tbc }
-            responder = next
-        }
-        return nil
-    }
-
-    final class Coordinator: NSObject, UITabBarControllerDelegate {
-        weak var previousDelegate: UITabBarControllerDelegate?
-
-        func tabBarController(
-            _ tabBarController: UITabBarController,
-            shouldSelect viewController: UIViewController
-        ) -> Bool {
-            if let prev = previousDelegate,
-               prev.responds(to: #selector(UITabBarControllerDelegate.tabBarController(_:shouldSelect:))),
-               prev.tabBarController?(tabBarController, shouldSelect: viewController) == false {
-                return false
-            }
-
-            guard let fromView = tabBarController.selectedViewController?.view,
-                  let toView = viewController.view,
-                  fromView !== toView else {
-                return true
-            }
-
-            UIView.transition(
-                from: fromView,
-                to: toView,
-                duration: 0.18,
-                options: [.transitionCrossDissolve, .allowUserInteraction],
-                completion: nil
-            )
-            return true
-        }
-    }
-}
-#endif

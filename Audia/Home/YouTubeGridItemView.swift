@@ -12,6 +12,15 @@ struct YouTubeGridItemView: View {
     @State private var durations = DurationResolver()
     private let artworkSize: CGFloat = 160
 
+    private let artworkStore = AlbumArtworkStore.shared
+
+    private var effectiveThumbnailUrl: String? {
+        if case .song(let s) = item {
+            return artworkStore.resolvedURL(for: s)
+        }
+        return item.thumbnailUrl
+    }
+
     private var videoId: String? {
         switch item {
         case .song(let s): return s.videoId
@@ -46,7 +55,7 @@ struct YouTubeGridItemView: View {
             onTap()
         }) {
             VStack(alignment: .leading, spacing: 4) {
-                AsyncImageView(url: item.thumbnailUrl)
+                AsyncImageView(url: effectiveThumbnailUrl)
                     .aspectRatio(1, contentMode: .fill)
                     .frame(width: artworkSize, height: artworkSize)
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -67,6 +76,9 @@ struct YouTubeGridItemView: View {
         }
         .buttonStyle(BouncyScaleButtonStyle(scale: 0.96))
         .task {
+            if case .song(let s) = item {
+                artworkStore.resolveIfNeeded(for: s.thumbnailUrl, song: s)
+            }
             guard let vid = videoId else { return }
             let known: Int
             switch item {

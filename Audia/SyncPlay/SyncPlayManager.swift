@@ -21,6 +21,7 @@ final class SyncPlayManager {
     var sessionTerminationNotice: String?
 
     private(set) var isLocalHosting = false
+    private(set) var isStartingLocalHost = false
     private(set) var localServerUrl: String?
 
     var session: SyncRoomSnapshot? { repository.currentSession }
@@ -52,6 +53,7 @@ final class SyncPlayManager {
     private var lastAppliedTrackId: String?
     private var wasHostSession = false
     private var userInitiatedTermination = false
+    private var isEndingLocalSession = false
     private var isLocallyPausedByGuest = false
     private var isTransitioningTrack = false
     var isApplyingRemoteCommand = false
@@ -117,6 +119,8 @@ final class SyncPlayManager {
         sessionTerminationNotice = nil
         wasHostSession = true
         userInitiatedTermination = false
+        isStartingLocalHost = false
+        isEndingLocalSession = false
         if isLocalHosting {
             localDiscoveryManager.stopAdvertising()
             localServer.stop()
@@ -133,16 +137,21 @@ final class SyncPlayManager {
         sessionTerminationNotice = nil
         wasHostSession = true
         userInitiatedTermination = false
+        isEndingLocalSession = false
+        isStartingLocalHost = true
         localServerStopTask?.cancel()
         localServerStopTask = nil
         if isLocalHosting {
             localDiscoveryManager.stopAdvertising()
             localServer.stop()
+            isLocalHosting = false
+            localServerUrl = nil
         }
         localServer.start(preferredPort: 8088) { [weak self] boundPort in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.isStartingLocalHost else { return }
                 guard boundPort > 0 else {
+                    self.isStartingLocalHost = false
                     self.repository.failLocalStart(reason: "Could not start local Wi-Fi server.")
                     return
                 }
@@ -154,6 +163,7 @@ final class SyncPlayManager {
                     hostName: hostName,
                     settings: settings
                 )
+                self.isStartingLocalHost = false
             }
         }
     }
@@ -162,6 +172,8 @@ final class SyncPlayManager {
         sessionTerminationNotice = nil
         wasHostSession = false
         userInitiatedTermination = false
+        isStartingLocalHost = false
+        isEndingLocalSession = false
         if isLocalHosting {
             localDiscoveryManager.stopAdvertising()
             localServer.stop()
@@ -173,6 +185,7 @@ final class SyncPlayManager {
 
     func leave() {
         userInitiatedTermination = true
+        isStartingLocalHost = false
         sessionTerminationNotice = nil
         cancelPendingScheduledPlay()
         driftCorrector.reset(player: PlayerController.shared)
@@ -191,11 +204,13 @@ final class SyncPlayManager {
 
     func endSession() {
         userInitiatedTermination = true
+        isStartingLocalHost = false
         wasHostSession = true
         sessionTerminationNotice = nil
         cancelPendingScheduledPlay()
         driftCorrector.reset(player: PlayerController.shared)
         let wasLocal = isLocalHosting
+        isEndingLocalSession = wasLocal
         repository.endSession()
         if wasLocal {
             localDiscoveryManager.stopAdvertising()
@@ -204,6 +219,7 @@ final class SyncPlayManager {
                 try? await Task.sleep(for: .milliseconds(300))
                 self?.localServer.stop()
                 self?.isLocalHosting = false
+                self?.isEndingLocalSession = false
                 self?.localServerUrl = nil
             }
         }
@@ -361,7 +377,7 @@ final class SyncPlayManager {
 
     private func handleSessionChanged(_ newSession: SyncRoomSnapshot?) {
         guard let s = newSession else {
-            if isLocalHosting {
+            if isLocalHosting && !isStartingLocalHost && !isEndingLocalSession {
                 localDiscoveryManager.stopAdvertising()
                 localServer.stop()
                 isLocalHosting = false
@@ -481,15 +497,17 @@ final class SyncPlayManager {
 
             if hasCachedLocal {
                 let hostIp = NetworkUtils.getLocalIpAddress() ?? "127.0.0.1"
-                syncTrack = SyncTrack(
-                    id: syncTrack.id,
-                    title: syncTrack.title,
-                    artist: syncTrack.artist,
-                    album: syncTrack.album,
-                    durationMs: syncTrack.durationMs,
-                    thumbnailUrl: syncTrack.thumbnailUrl,
-                    streamUrl: "http://\(hostIp):\(localServer.boundPort)/audio/\(trackId)"
-                )
+                if hostIp != "127.0.0.1" {
+                    syncTrack = SyncTrack(
+                        id: syncTrack.id,
+                        title: syncTrack.title,
+                        artist: syncTrack.artist,
+                        album: syncTrack.album,
+                        durationMs: syncTrack.durationMs,
+                        thumbnailUrl: syncTrack.thumbnailUrl,
+                        streamUrl: "http://\(hostIp):\(localServer.boundPort)/audio/\(trackId)"
+                    )
+                }
             } else {
                 Task { [weak self] in
                     if let url = await DownloadManager.shared.localURL(for: trackId), let self {
@@ -500,7 +518,10 @@ final class SyncPlayManager {
         }
         let player = PlayerController.shared
         let isPlaying = forcedPlaying ?? (player.playState.value == .playing)
-        let posMs = forcedPositionMs ?? Int64(max(0, player.currentTime) * 1000.0)
+        let currentTrackPosMs = player.currentVideoId == syncTrack.id
+            ? Int64(max(0, player.currentTime) * 1000.0)
+            : Int64(max(0, NowPlaying.shared.currentTime) * 1000.0)
+        let posMs = forcedPositionMs ?? currentTrackPosMs
         repository.broadcastSyncState(
             currentTrack: syncTrack,
             isPlaying: isPlaying,
@@ -521,8 +542,11 @@ final class SyncPlayManager {
                 if let currentSession = self.session, !self.repository.isHost() {
                     let state = currentSession.playbackState
                     if !self.isTransitioningTrack,
+                       self.scheduledPlayTask == nil,
                        let targetTrack = state.currentTrack,
-                       NowPlaying.shared.videoId == targetTrack.id {
+                       NowPlaying.shared.videoId == targetTrack.id,
+                       player.currentVideoId == targetTrack.id,
+                       !player.isBufferingOrSeeking {
                         self.isApplyingRemoteCommand = true
                         self.driftCorrector.evaluateAndCorrect(
                             player: player,
@@ -537,7 +561,7 @@ final class SyncPlayManager {
                     }
                 }
                 let isPlaying = self.session?.playbackState.isPlaying == true && player.playState.value == .playing
-                let delayMs: Int = isPlaying ? 120 : 1000
+                let delayMs: Int = isPlaying ? 300 : 1000
                 try? await Task.sleep(for: .milliseconds(delayMs))
             }
         }
@@ -607,7 +631,12 @@ final class SyncPlayManager {
                 }
 
                 if startPosMs > 300 {
-                    player.seek(to: Double(startPosMs) / 1000.0)
+                    let targetSec = Double(startPosMs) / 1000.0
+                    if player.currentVideoId == targetTrack.id {
+                        player.seek(to: targetSec)
+                    } else {
+                        player.pendingResumeAt = targetSec
+                    }
                 }
                 if !shouldPlay {
                     player.setPaused(true)
@@ -623,24 +652,26 @@ final class SyncPlayManager {
                     player.setPaused(true)
                 }
                 let currentPosMs = Int64(player.currentTime * 1000.0)
-                if abs(currentPosMs - state.positionMs) > 15 {
+                if abs(currentPosMs - state.positionMs) > 60 {
                     player.seek(to: Double(max(0, state.positionMs)) / 1000.0)
                 }
                 driftCorrector.reset(player: player)
-            } else {
+            } else if scheduledPlayTask == nil {
                 isLocallyPausedByGuest = false
                 if player.playState.value != .playing {
                     player.setPaused(false)
                 }
-                driftCorrector.evaluateAndCorrect(
-                    player: player,
-                    targetPositionMs: state.positionMs,
-                    serverTimestampMs: state.serverTimestampMs,
-                    targetIsPlaying: state.isPlaying,
-                    targetSpeed: state.speed,
-                    outputLatencyMs: outputLatencyMs,
-                    allowAutoplay: true
-                )
+                if player.currentVideoId == targetTrack.id && !player.isBufferingOrSeeking {
+                    driftCorrector.evaluateAndCorrect(
+                        player: player,
+                        targetPositionMs: state.positionMs,
+                        serverTimestampMs: state.serverTimestampMs,
+                        targetIsPlaying: state.isPlaying,
+                        targetSpeed: state.speed,
+                        outputLatencyMs: outputLatencyMs,
+                        allowAutoplay: true
+                    )
+                }
             }
         }
     }

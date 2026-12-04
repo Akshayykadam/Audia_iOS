@@ -96,28 +96,13 @@ inject_plist_string() {
 
 APPLICATION_NAME=Audia
 PROJECT_NAME=Audia
-# MPVKit and FFmpegKit both ship ffmpeg libraries whose framework names differ
-# only by case (Libavcodec.framework vs libavcodec.framework). On the default
-# case-INSENSITIVE macOS volume those collapse into one directory and the wrong
-# binary wins the merge, breaking the link. Build derived data on a case-SENSITIVE
-# volume so the two framework sets stay distinct
-CASE_SENSITIVE_VOL="$HOME/Library/Caches/AudiaBuild.sparseimage"
-CASE_SENSITIVE_MOUNT="/Volumes/AudiaBuild"
-if [ ! -f "$CASE_SENSITIVE_VOL" ]; then
-    echo "Creating case-sensitive build volume at $CASE_SENSITIVE_VOL..."
-    hdiutil create -size 20g -type SPARSE -fs 'Case-sensitive APFS' -volname AudiaBuild "$CASE_SENSITIVE_VOL"
-fi
-if ! mount | grep -q " $CASE_SENSITIVE_MOUNT "; then
-    hdiutil attach "$CASE_SENSITIVE_VOL" -mountpoint "$CASE_SENSITIVE_MOUNT" -nobrowse >/dev/null 2>&1 \
-        || { echo "ERROR: failed to mount case-sensitive build volume"; exit 1; }
-fi
-
+# FFmpegKit's 7 colliding frameworks now carry the `fk_` prefix (see
+# rename_ffmpegkit_frameworks above), so they stay distinct from MPVKit's `Lib*`
+# frameworks on standard APFS without needing a case-sensitive sparseimage
+# (which breaks MPVKit's `#include "libavutil/..."` header casing).
 BUILD_DIR="$WORKING_LOCATION/build"
-DERIVED_DATA_PATH="$CASE_SENSITIVE_MOUNT/DerivedDataApp"
-# Assemble the .app and IPA on the case-sensitive volume so the distinct
-# libavcodec.framework (FFmpegKit) and Libavcodec.framework (MPVKit) directories
-# never collapse into one, and so the capitalized installer copies stay separate
-STAGE_DIR="$CASE_SENSITIVE_MOUNT/stage"
+DERIVED_DATA_PATH="$BUILD_DIR/DerivedDataApp"
+STAGE_DIR="$BUILD_DIR/stage"
 OUTPUT_APP_PATH="$STAGE_DIR/$APPLICATION_NAME.app"
 PAYLOAD_DIR="$STAGE_DIR/Payload"
 IPA_PATH="$BUILD_DIR/$APPLICATION_NAME.ipa"

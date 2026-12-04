@@ -187,7 +187,12 @@ final class SettingsStore {
     }
 
     var audioQuality: AudioQuality {
-        didSet { Self.defaults.set(audioQuality.rawValue, forKey: Keys.audioQuality) }
+        didSet {
+            Self.defaults.set(audioQuality.rawValue, forKey: Keys.audioQuality)
+            if audioQuality != oldValue {
+                Task { await StreamCache.shared.clear() }
+            }
+        }
     }
 
     var audioNormalization: Bool {
@@ -400,8 +405,11 @@ final class SettingsStore {
         defaultTab = 0
         Self.defaults.set(0, forKey: Keys.defaultTab)
         equalizerEnabled = Self.load(Keys.equalizerEnabled, default: false)
-        equalizerPresetID = Self.loadString(Keys.equalizerPresetID, default: "flat")
-        if let saved = d.array(forKey: Keys.equalizerGains) as? [Double], saved.count == equalizerFrequencies.count {
+        let presetID = Self.loadString(Keys.equalizerPresetID, default: "flat")
+        equalizerPresetID = presetID
+        if let builtIn = EqualizerPresets.all.first(where: { $0.id == presetID }) {
+            equalizerGains = builtIn.gains
+        } else if let saved = d.array(forKey: Keys.equalizerGains) as? [Double], saved.count == equalizerFrequencies.count {
             equalizerGains = saved
         } else {
             equalizerGains = EqualizerPresets.all.first?.gains ?? Array(repeating: 0, count: equalizerFrequencies.count)

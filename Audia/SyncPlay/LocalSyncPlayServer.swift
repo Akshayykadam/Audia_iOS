@@ -49,22 +49,53 @@ final class LocalSyncPlayServer: @unchecked Sendable {
             let nwPort = NWEndpoint.Port(rawValue: port) ?? .any
             let newListener = try NWListener(using: params, on: nwPort)
 
+            var didComplete = false
+            var waitingTimeoutWork: DispatchWorkItem?
+            let finish: @Sendable (Int) -> Void = { actualPort in
+                guard !didComplete else { return }
+                didComplete = true
+                waitingTimeoutWork?.cancel()
+                waitingTimeoutWork = nil
+                DispatchQueue.main.async { completion(actualPort) }
+            }
+
             newListener.stateUpdateHandler = { [weak self] state in
                 guard let self else { return }
                 switch state {
                 case .ready:
                     let actualPort = Int(newListener.port?.rawValue ?? port)
                     self.boundPort = actualPort
-                    DispatchQueue.main.async { completion(actualPort) }
+                    finish(actualPort)
+                case .waiting:
+                    guard !didComplete, waitingTimeoutWork == nil else { return }
+                    let work = DispatchWorkItem { [weak self] in
+                        guard let self, !didComplete else { return }
+                        newListener.cancel()
+                        if self.listener === newListener {
+                            self.listener = nil
+                        }
+                        if attemptsLeft > 0 {
+                            didComplete = true
+                            self.tryStart(port: port + 1, attemptsLeft: attemptsLeft - 1, completion: completion)
+                        } else {
+                            finish(0)
+                        }
+                    }
+                    waitingTimeoutWork = work
+                    self.queue.asyncAfter(deadline: .now() + 5.0, execute: work)
                 case .failed:
                     newListener.cancel()
                     if self.listener === newListener {
                         self.listener = nil
                     }
+                    guard !didComplete else { return }
+                    waitingTimeoutWork?.cancel()
+                    waitingTimeoutWork = nil
                     if attemptsLeft > 0 {
+                        didComplete = true
                         self.tryStart(port: port + 1, attemptsLeft: attemptsLeft - 1, completion: completion)
                     } else {
-                        DispatchQueue.main.async { completion(0) }
+                        finish(0)
                     }
                 default:
                     break
@@ -125,6 +156,7 @@ private final class LocalSocketConnection: LocalClientConnection, @unchecked Sen
 
     private var buffer = Data()
     private var handshakeComplete = false
+    private var isHttpHandled = false
     private var isClosed = false
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
@@ -160,13 +192,13 @@ private final class LocalSocketConnection: LocalClientConnection, @unchecked Sen
     private func receiveNext() {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
             guard let self, !self.isClosed else { return }
-            if let data, !data.isEmpty {
+            if let data, !data.isEmpty, !self.isHttpHandled {
                 self.buffer.append(data)
                 self.processBuffer()
             }
             if isComplete || error != nil {
                 self.handleDisconnect()
-            } else {
+            } else if !self.isHttpHandled {
                 self.receiveNext()
             }
         }
@@ -174,6 +206,7 @@ private final class LocalSocketConnection: LocalClientConnection, @unchecked Sen
 
     private func processBuffer() {
         if !handshakeComplete {
+            guard !isHttpHandled else { return }
             guard let headerEndRange = buffer.range(of: Data("\r\n\r\n".utf8)) else { return }
             let headerData = buffer.subdata(in: 0..<headerEndRange.lowerBound)
             buffer.removeSubrange(0..<headerEndRange.upperBound)
@@ -191,10 +224,12 @@ private final class LocalSocketConnection: LocalClientConnection, @unchecked Sen
             if parts.count >= 2 && parts[0].uppercased() == "GET" {
                 let path = String(parts[1])
                 if path == "/info" || path.hasPrefix("/info?") {
+                    isHttpHandled = true
                     sendInfoResponse()
                     return
                 }
                 if path.hasPrefix("/audio/") {
+                    isHttpHandled = true
                     let mediaId = String(path.dropFirst("/audio/".count).prefix(while: { $0 != "?" && $0 != "#" }))
                     sendAudioResponse(mediaId: mediaId, headers: lines)
                     return
@@ -288,7 +323,6 @@ private final class LocalSocketConnection: LocalClientConnection, @unchecked Sen
             sendRaw(Data(notFound.utf8), closeAfter: true)
             return
         }
-        defer { try? handle.close() }
 
         var start: Int64 = 0
         var end: Int64 = totalSize - 1
@@ -299,41 +333,77 @@ private final class LocalSocketConnection: LocalClientConnection, @unchecked Sen
             if val.hasPrefix("bytes=") {
                 isRange = true
                 let parts = val.dropFirst("bytes=".count).split(separator: "-", omittingEmptySubsequences: false)
-                if let s = parts.first, let parsedStart = Int64(s) {
+                if let s = parts.first, !s.isEmpty, let parsedStart = Int64(s) {
                     start = parsedStart
                 }
-                if parts.count > 1, let parsedEnd = Int64(parts[1]), parsedEnd < totalSize {
+                if parts.count > 1, !parts[1].isEmpty, let parsedEnd = Int64(parts[1]), parsedEnd < totalSize {
                     end = parsedEnd
                 }
             }
         }
 
-        let contentLength = max(0, end - start + 1)
+        guard start >= 0, start < totalSize, end >= start else {
+            try? handle.close()
+            let invalidRange = "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */\(totalSize)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            sendRaw(Data(invalidRange.utf8), closeAfter: true)
+            return
+        }
+
+        let contentLength = end - start + 1
         let status = isRange ? "206 Partial Content" : "200 OK"
         var header = "HTTP/1.1 \(status)\r\nContent-Type: \(stream.mimeType)\r\nAccept-Ranges: bytes\r\nContent-Length: \(contentLength)\r\n"
         if isRange {
             header += "Content-Range: bytes \(start)-\(end)/\(totalSize)\r\n"
         }
         header += "Connection: close\r\n\r\n"
-        sendRaw(Data(header.utf8))
 
-        try? handle.seek(toOffset: UInt64(start))
-        var remaining = contentLength
-        while remaining > 0 {
-            let chunkSize = Int(min(remaining, 32768))
-            guard let chunk = try? handle.read(upToCount: chunkSize), !chunk.isEmpty else { break }
-            sendRaw(chunk)
-            remaining -= Int64(chunk.count)
+        do {
+            try handle.seek(toOffset: UInt64(start))
+        } catch {
+            try? handle.close()
+            close()
+            return
         }
-        close()
+
+        connection.send(content: Data(header.utf8), completion: .contentProcessed { [weak self] error in
+            guard let self, !self.isClosed, error == nil else {
+                try? handle.close()
+                self?.close()
+                return
+            }
+            self.streamNextAudioChunk(handle: handle, remaining: contentLength)
+        })
+    }
+
+    private func streamNextAudioChunk(handle: FileHandle, remaining: Int64) {
+        guard !isClosed, remaining > 0 else {
+            try? handle.close()
+            close()
+            return
+        }
+        let chunkSize = Int(min(remaining, 32768))
+        guard let chunk = try? handle.read(upToCount: chunkSize), !chunk.isEmpty else {
+            try? handle.close()
+            close()
+            return
+        }
+        let nextRemaining = remaining - Int64(chunk.count)
+        connection.send(content: chunk, completion: .contentProcessed { [weak self] error in
+            guard let self, !self.isClosed, error == nil, nextRemaining > 0 else {
+                try? handle.close()
+                self?.close()
+                return
+            }
+            self.streamNextAudioChunk(handle: handle, remaining: nextRemaining)
+        })
     }
 
     @discardableResult
     func send(_ message: ServerSyncMessage) -> Bool {
-        guard !isClosed, handshakeComplete,
-              let data = try? encoder.encode(message) else { return false }
+        guard let data = try? encoder.encode(message) else { return false }
         queue.async { [weak self] in
-            self?.sendFrame(opcode: 0x01, payload: data)
+            guard let self, !self.isClosed, self.handshakeComplete else { return }
+            self.sendFrame(opcode: 0x01, payload: data)
         }
         return true
     }

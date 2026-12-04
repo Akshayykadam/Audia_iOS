@@ -14,8 +14,8 @@ final class AppRouter: ObservableObject {
     static let shared = AppRouter()
 
     @Published var homePath: [DetailRoute] = []
+    @Published var podcastsPath: [DetailRoute] = []
     @Published var libraryPath: [DetailRoute] = []
-    @Published var explorePath: [DetailRoute] = []
     @Published var searchPath: [DetailRoute] = []
     @Published var selectedTabIndex = 0
     @Published var settingsTargetSection: String? = nil
@@ -33,7 +33,7 @@ final class AppRouter: ObservableObject {
         let currentPath: [DetailRoute]
         switch selectedTabIndex {
         case 1: currentPath = searchPath
-        case 2: currentPath = explorePath
+        case 2: currentPath = podcastsPath
         case 3: currentPath = libraryPath
         default: currentPath = homePath
         }
@@ -46,7 +46,7 @@ final class AppRouter: ObservableObject {
     var activePathDepth: Int {
         switch selectedTabIndex {
         case 1: searchPath.count
-        case 2: explorePath.count
+        case 2: podcastsPath.count
         case 3: libraryPath.count
         default: homePath.count
         }
@@ -56,7 +56,7 @@ final class AppRouter: ObservableObject {
         guard activePathDepth > 0 else { return }
         switch selectedTabIndex {
         case 1: searchPath.removeLast()
-        case 2: explorePath.removeLast()
+        case 2: podcastsPath.removeLast()
         case 3: libraryPath.removeLast()
         default: homePath.removeLast()
         }
@@ -69,7 +69,7 @@ final class AppRouter: ObservableObject {
     func open(_ route: DetailRoute) {
         switch selectedTabIndex {
         case 1: searchPath.append(route)
-        case 2: explorePath.append(route)
+        case 2: podcastsPath.append(route)
         case 3: libraryPath.append(route)
         default: homePath.append(route)
         }

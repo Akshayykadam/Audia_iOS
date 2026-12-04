@@ -14,7 +14,7 @@ final class TimeSyncEngine {
     private(set) var isCalibrated: Bool = false
 
     private var samples: [(offset: Int64, rtt: Int64)] = []
-    private let maxSamples = 8
+    private let maxSamples = 16
 
     nonisolated static func currentEpochMs() -> Int64 {
         Int64(Date().timeIntervalSince1970 * 1000.0)
@@ -29,10 +29,10 @@ final class TimeSyncEngine {
         // Cristian's algorithm: offset = ((t1 - t0) + (t2 - t3)) / 2
         let offset = ((serverReceiveTimeMs - clientTimeMs) + (serverSendTimeMs - now)) / 2
 
-        if !samples.isEmpty {
+        if samples.count >= 4 {
             let sortedRtts = samples.map(\.rtt).sorted()
             let medianRtt = sortedRtts[samples.count / 2]
-            if networkRtt > medianRtt * 3 && networkRtt > 400 {
+            if networkRtt > max(220, medianRtt * 2) {
                 return
             }
         }

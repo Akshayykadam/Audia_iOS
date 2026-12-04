@@ -27,7 +27,7 @@ struct HomePage {
     }
 }
 
-/// One Explore (`FEmusic_explore`) shelf.
+/// One Explore / Mood category shelf.
 struct ExploreSection: Identifiable {
     enum Kind {
         /// Vertical song/video rows.
@@ -46,7 +46,7 @@ struct ExploreSection: Identifiable {
 }
 
 /// Mood/genre shortcut: drills into `FEmusic_moods_and_genres_category`.
-struct MoodItem: Identifiable, Hashable {
+struct MoodItem: Identifiable, Hashable, Codable {
     var id: String { params ?? title }
     var title: String
     var stripeColor: UInt32?

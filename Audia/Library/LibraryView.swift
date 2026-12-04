@@ -36,8 +36,15 @@ struct LibraryView: View {
             AutoPlaylistInfo(id: "history", title: "History", icon: "clock.arrow.circlepath", subtitle: "Recently played tracks", route: nil, detailRoute: .history),
             AutoPlaylistInfo(id: "downloads", title: "Downloads", icon: "arrow.down.circle.fill",
                              subtitle: downloadsSubtitle, route: nil, detailRoute: .downloads),
-            AutoPlaylistInfo(id: "top50", title: "My top 50", icon: "chart.line.uptrend.xyaxis", subtitle: "Your most played tracks", route: .topSongs(limit: 50))
+            AutoPlaylistInfo(id: "top50", title: "My top 50", icon: "chart.line.uptrend.xyaxis", subtitle: "Your most played tracks", route: .topSongs(limit: 50)),
+            AutoPlaylistInfo(id: "podcasts", title: "Podcasts", icon: "asset:PodcastIconFill", subtitle: podcastsSubtitle, route: nil, detailRoute: .podcastLibrary)
         ]
+    }
+
+    private var podcastsSubtitle: String {
+        podcasts.isEmpty
+            ? "Your subscribed shows"
+            : "\(podcasts.count) \(podcasts.count == 1 ? "subscribed show" : "subscribed shows")"
     }
 
     private var downloadsSubtitle: String {
@@ -136,7 +143,7 @@ struct LibraryView: View {
     @ViewBuilder
     private var feedContent: some View {
         ScrollView {
-            LazyVStack(spacing: 0) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 Color.clear.frame(height: 62)
                 autoPlaylistsList
                 playlistsAndAlbumsSection
@@ -145,6 +152,69 @@ struct LibraryView: View {
         }
         .scrollIndicators(.automatic)
         .miniPlayerTracksScroll()
+    }
+
+    private var podcastsListSection: some View {
+        LazyVStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Podcasts")
+                    .font(.satoshi(size: 26, weight: .bold))
+                    .foregroundStyle(AudiaTheme.textPrimary)
+                Spacer()
+                Text("\(podcasts.count)")
+                    .font(.satoshi(.callout, weight: .medium))
+                    .foregroundStyle(AudiaTheme.textSecondary)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 20)
+            .padding(.bottom, 8)
+
+            ForEach(podcasts, id: \.id) { podcast in
+                podcastRow(podcast: podcast)
+            }
+        }
+    }
+
+    private func podcastRow(podcast: PodcastEntity) -> some View {
+        NavigationLink(value: DetailRoute.podcast(browseId: podcast.id)) {
+            HStack(spacing: 14) {
+                PodcastArtworkView(
+                    explicitChannelURL: podcast.thumbnailUrl,
+                    showBrowseId: podcast.id,
+                    showTitle: podcast.name,
+                    size: 52,
+                    cornerRadius: 8
+                )
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(podcast.name)
+                        .font(.satoshi(size: 16, weight: .semibold))
+                        .foregroundStyle(AudiaTheme.textPrimary)
+                        .lineLimit(1)
+                    Text("Podcast")
+                        .font(.satoshi(size: 14))
+                        .foregroundStyle(AudiaTheme.textSecondary)
+                        .lineLimit(1)
+                }
+
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .contextMenu {
+            Button(role: .destructive) {
+                Task {
+                    try? await SyncBridge.mutations.unsubscribePodcast(browseId: podcast.id)
+                    await loadContent()
+                    NotificationCenter.default.post(name: .libraryPlaylistsUpdated, object: nil)
+                }
+            } label: {
+                Label("Unsubscribe", systemImage: "bookmark.slash")
+            }
+        }
     }
 
     // MARK: - Auto Playlists List (Audia style)
@@ -177,9 +247,18 @@ struct LibraryView: View {
                     .fill(AudiaTheme.surfaceVariant)
                     .frame(width: 48, height: 48)
                     .overlay(Circle().stroke(AudiaTheme.surfaceBorder, lineWidth: 1))
-                Image(systemName: info.icon)
-                    .font(.satoshi(size: 20))
-                    .foregroundStyle(AudiaTheme.primary)
+                if info.icon.hasPrefix("asset:") {
+                    Image(String(info.icon.dropFirst(6)))
+                        .renderingMode(.template)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 20, height: 20)
+                        .foregroundStyle(AudiaTheme.primary)
+                } else {
+                    Image(systemName: info.icon)
+                        .font(.satoshi(size: 20))
+                        .foregroundStyle(AudiaTheme.primary)
+                }
             }
 
             VStack(alignment: .leading, spacing: 3) {
@@ -203,7 +282,7 @@ struct LibraryView: View {
     // MARK: - Playlists & Albums Section (Audia style)
 
     private var playlistsAndAlbumsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        LazyVStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Playlists & Albums")
                     .font(.satoshi(size: 26, weight: .bold))
@@ -491,10 +570,20 @@ struct LibraryView: View {
                 RoundedRectangle(cornerRadius: 12)
                     .fill(autoPlaylistGradient())
                     .aspectRatio(1, contentMode: .fill)
-                Image(systemName: info.icon)
-                    .font(.satoshi(.largeTitle))
-                    .foregroundColor(.white)
-                    .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
+                if info.icon.hasPrefix("asset:") {
+                    Image(String(info.icon.dropFirst(6)))
+                        .renderingMode(.template)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 34, height: 34)
+                        .foregroundColor(.white)
+                        .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
+                } else {
+                    Image(systemName: info.icon)
+                        .font(.satoshi(.largeTitle))
+                        .foregroundColor(.white)
+                        .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
+                }
             }
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
@@ -578,7 +667,13 @@ struct LibraryView: View {
         do {
             async let artistsFetch = DatabaseService.shared.fetchAll(
                 ArtistEntity.self,
-                sql: "SELECT * FROM artist WHERE bookmarked_at IS NOT NULL ORDER BY name LIMIT 50"
+                sql: """
+                    SELECT * FROM artist
+                    WHERE bookmarked_at IS NOT NULL
+                      AND is_podcast_channel = 0
+                      AND id NOT IN (SELECT id FROM podcast)
+                    ORDER BY name LIMIT 50
+                    """
             )
             async let playlistsFetch = DatabaseService.shared.fetchAll(
                 PlaylistEntity.self,
@@ -593,7 +688,12 @@ struct LibraryView: View {
                                 ORDER BY m.position, m.id LIMIT 1)
                            ) AS thumbnail_url,
                            is_editable, bookmarked_at, remote_song_count, is_auto_sync
-                    FROM playlist WHERE bookmarked_at IS NOT NULL ORDER BY name LIMIT 50
+                    FROM playlist
+                    WHERE bookmarked_at IS NOT NULL
+                      AND id NOT IN ('SE', 'VLSE')
+                      AND id NOT LIKE 'MPSP%'
+                      AND LOWER(name) != 'episodes for later'
+                    ORDER BY name LIMIT 50
                     """
             )
             async let albumsFetch = DatabaseService.shared.fetchAllAlbums()

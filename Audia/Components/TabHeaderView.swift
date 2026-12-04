@@ -10,7 +10,6 @@ import SwiftUI
 struct TabHeaderView: View {
     let title: String
     var scrimHeight: CGFloat = 135
-    var onSearch: (() -> Void)? = nil
     var onHistory: (() -> Void)? = nil
     var onAdd: (() -> Void)? = nil
     var showListenTogether: Bool = false
@@ -31,12 +30,9 @@ struct TabHeaderView: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             Text(displayTitle)
-                .font(.satoshi(size: 20, weight: .bold))
+                .font(.satoshi(size: 28, weight: .bold))
                 .foregroundStyle(AudiaTheme.textPrimary)
                 .lineLimit(1)
-                .padding(.horizontal, 16)
-                .frame(height: 40)
-                .audiaGlassCapsule(isInteractive: false)
 
             Spacer()
 
@@ -74,21 +70,16 @@ struct TabHeaderView: View {
 
     private var actionButtonsRow: some View {
         HStack(spacing: 8) {
-            glassCircleButton(systemName: "magnifyingglass", size: 17, label: "Search") {
-                Haptics.light()
-                if let onSearch {
-                    onSearch()
-                } else {
-                    AppRouter.shared.open(.search)
-                }
-            }
-
             if let onHistory {
                 glassCircleButton(systemName: "clock.arrow.circlepath", size: 17, label: "History", action: onHistory)
             }
 
             if let onAdd {
                 glassCircleButton(systemName: "plus", size: 18, label: "Add playlist", action: onAdd)
+            }
+
+            if showListenTogether {
+                listenTogetherButton
             }
 
             glassCircleButton(systemName: "gearshape.fill", size: 17, label: "Settings", action: onAccount)

@@ -139,11 +139,14 @@ struct AudiaApp: App {
                 let settings = SettingsStore.shared
                 _ = settings.equalizerEnabled
                 _ = settings.equalizerGains
+                _ = settings.equalizerPreampDb
+                _ = settings.spatialAudioMode
                 _ = settings.audioNormalization
                 _ = settings.gaplessPlayback
             } onChange: {
                 Task { @MainActor in
                     PlayerController.shared.applyPlaybackSettings()
+                    register()
                 }
             }
         }

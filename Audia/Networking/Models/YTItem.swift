@@ -94,6 +94,57 @@ enum YTItem {
         }
     }
 
+    /// True when the renderer represents a podcast episode (or podcast show item)
+    /// rather than a music track.
+    static func isPodcastEpisodeRenderer(_ renderer: [String: Any]) -> Bool {
+        let pageType = HomePageParser.extractPageType(renderer)
+        if pageType == "MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE"
+            || pageType == "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE" {
+            return true
+        }
+        if VideoAvailability.rowMusicVideoType(renderer) == "MUSIC_VIDEO_TYPE_PODCAST_EPISODE" {
+            return true
+        }
+
+        func runsContainPodcastLink(_ runs: [[String: Any]]) -> Bool {
+            for run in runs {
+                if let nav = run["navigationEndpoint"] as? [String: Any],
+                   let browse = nav["browseEndpoint"] as? [String: Any] {
+                    if let bid = browse["browseId"] as? String, bid.hasPrefix("MPSP") {
+                        return true
+                    }
+                    if let configs = browse["browseEndpointContextSupportedConfigs"] as? [String: Any],
+                       let musicConfig = configs["browseEndpointContextMusicConfig"] as? [String: Any],
+                       let pType = musicConfig["pageType"] as? String,
+                       pType == "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE" {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        if let flexColumns = renderer["flexColumns"] as? [[String: Any]], flexColumns.count > 1 {
+            let runs = flexTextRuns(flexColumns, index: 1)
+            if let firstRun = runs.first,
+               let text = firstRun["text"] as? String,
+               text.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("Episode") == .orderedSame {
+                return true
+            }
+            if runsContainPodcastLink(runs) {
+                return true
+            }
+        }
+
+        if let subtitle = renderer["subtitle"] as? [String: Any],
+           let runs = subtitle["runs"] as? [[String: Any]],
+           runsContainPodcastLink(runs) {
+            return true
+        }
+
+        return false
+    }
+
     static func fromResponsiveListItem(_ renderer: [String: Any]) -> YTItem? {
         guard let flexColumns = renderer["flexColumns"] as? [[String: Any]], !flexColumns.isEmpty else { return nil }
 
@@ -103,30 +154,7 @@ enum YTItem {
         let hasWatch = HomePageParser.hasWatchEndpoint(renderer)
 
         // Determine isEpisode
-        let isNonMusicAudioTrack = (pageType == "MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE")
-        var isFirstSubtitleEpisode = false
-        if flexColumns.count > 1 {
-            let runs = flexTextRuns(flexColumns, index: 1)
-            if let firstRun = runs.first, let text = firstRun["text"] as? String, text.trimmingCharacters(in: .whitespaces) == "Episode" {
-                isFirstSubtitleEpisode = true
-            }
-        }
-        var hasPodcastLink = false
-        if flexColumns.count > 1 {
-            let runs = flexTextRuns(flexColumns, index: 1)
-            for run in runs {
-                if let nav = run["navigationEndpoint"] as? [String: Any],
-                   let browse = nav["browseEndpoint"] as? [String: Any],
-                   let configs = browse["browseEndpointContextSupportedConfigs"] as? [String: Any],
-                   let musicConfig = configs["browseEndpointContextMusicConfig"] as? [String: Any],
-                   let pType = musicConfig["pageType"] as? String,
-                   pType == "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE" {
-                    hasPodcastLink = true
-                    break
-                }
-            }
-        }
-        let isEpisode = isNonMusicAudioTrack || isFirstSubtitleEpisode || hasPodcastLink
+        let isEpisode = Self.isPodcastEpisodeRenderer(renderer)
 
         if isEpisode {
             let videoId = extractVideoId(renderer) ?? ""
@@ -289,6 +317,9 @@ struct SongItem: Codable, Hashable, Identifiable {
 
     /// True for music-video results (subtitle starts with "Video").
     var isMusicVideo: Bool { isVideo == true }
+
+    /// True when tagged by InnerTube as a podcast episode.
+    var isPodcastEpisode: Bool { musicVideoType == "MUSIC_VIDEO_TYPE_PODCAST_EPISODE" }
 
     static func from(_ renderer: [String: Any]) -> SongItem? {
         guard let videoId = extractVideoId(renderer) else {
@@ -480,8 +511,9 @@ struct PodcastItem {
     static func from(_ renderer: [String: Any]) -> PodcastItem? {
         guard let browseId = extractTwoRowBrowseId(renderer) else { return nil }
         let title = InnerTubeJSON.runsText(renderer["title"] as? [String: Any]) ?? "Unknown"
+        let author = InnerTubeJSON.runsText(renderer["subtitle"] as? [String: Any])
         let thumbnailUrl = extractTwoRowThumbnail(renderer)
-        return PodcastItem(browseId: browseId, title: title, thumbnailUrl: thumbnailUrl)
+        return PodcastItem(browseId: browseId, title: title, author: author, thumbnailUrl: thumbnailUrl)
     }
 }
 
@@ -498,8 +530,11 @@ struct EpisodeItem: Identifiable {
 
     static func from(_ renderer: [String: Any]) -> EpisodeItem? {
         guard let videoId = extractVideoId(renderer) else { return nil }
-        let title = InnerTubeJSON.runsText(renderer["title"] as? [String: Any]) ?? "Unknown"
-        let thumbnailUrl = extractTwoRowThumbnail(renderer)
+        let flexColumns = renderer["flexColumns"] as? [[String: Any]]
+        let title = InnerTubeJSON.runsText(renderer["title"] as? [String: Any])
+            ?? flexColumns.flatMap { flexText($0, index: 0) }
+            ?? "Unknown"
+        let thumbnailUrl = extractTwoRowThumbnail(renderer) ?? extractResponsiveThumbnail(renderer)
         var duration = DurationFormat.parseRendererDuration(renderer)
         if duration == 0,
            let progress = renderer["playbackProgress"] as? [String: Any],
@@ -510,20 +545,26 @@ struct EpisodeItem: Identifiable {
                 ?? DurationFormat.parseSpoken(durationText)
                 ?? 0
         }
-        // Subtitle runs carry "views • date" alongside the duration.
+        // Subtitle runs carry "views • date" (or "Episode • show • date") alongside the duration.
         var publishDate: String?
         var viewsText: String?
-        if let flexColumns = renderer["flexColumns"] as? [[String: Any]] {
-            for run in flexTextRuns(flexColumns, index: 1) {
-                guard let text = run["text"] as? String else { continue }
-                let trimmed = text.trimmingCharacters(in: .whitespaces)
-                if trimmed.isEmpty || trimmed == "•" || trimmed.contains(":") { continue }
-                let lower = trimmed.lowercased()
-                if lower.contains("view") || lower.contains("listening") || lower.contains("download") {
-                    viewsText = viewsText ?? trimmed
-                } else if publishDate == nil {
-                    publishDate = trimmed
-                }
+        let subtitleRuns: [[String: Any]] = flexColumns.map { flexTextRuns($0, index: 1) }
+            ?? ((renderer["subtitle"] as? [String: Any])?["runs"] as? [[String: Any]] ?? [])
+        for run in subtitleRuns {
+            guard let text = run["text"] as? String else { continue }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || trimmed == "•" || trimmed == "·" || trimmed.contains(":") { continue }
+            if trimmed.caseInsensitiveCompare("Episode") == .orderedSame { continue }
+            // Skip runs that navigate to a podcast show / channel page (show name, not publish date).
+            if let nav = run["navigationEndpoint"] as? [String: Any],
+               nav["browseEndpoint"] is [String: Any] {
+                continue
+            }
+            let lower = trimmed.lowercased()
+            if lower.contains("view") || lower.contains("listening") || lower.contains("download") {
+                viewsText = viewsText ?? trimmed
+            } else if publishDate == nil {
+                publishDate = trimmed
             }
         }
         return EpisodeItem(

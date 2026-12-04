@@ -46,9 +46,6 @@ struct FullPlayerView: View {
     }
     @State private var showQueue = false
     @AppStorage("playerShowLyrics") private var showLyrics = false
-    @AppStorage("playerShowLyricsTranslation") private var showTranslation = true
-    @State private var isTranslating = false
-    @State private var hasLyrics = false
     @State private var pendingRoute: DetailRoute?
     @State private var showSongMenu = false
     @State private var showArtistPicker = false
@@ -65,60 +62,68 @@ struct FullPlayerView: View {
                 : 0
 
             let isImmersiveArtwork = !showLyrics && !showQueue && !(!settings.audioOnlyMode && np.isVideoMode && np.hasVideo)
+            let totalH = geometry.size.height + geometry.safeAreaInsets.top + geometry.safeAreaInsets.bottom
 
             ZStack(alignment: .top) {
-                AudiaTheme.background
+                Color(white: 0.10)
+                    .zIndex(0)
 
-                LyricsAmbientBackgroundView(colorScheme: colorScheme)
+                LyricsAmbientBackgroundView(isLyricsMode: showLyrics)
+                    .zIndex(1)
 
-                if isImmersiveArtwork {
-                    let totalH = geometry.size.height + geometry.safeAreaInsets.top + geometry.safeAreaInsets.bottom
-                    artwork
-                        .frame(
-                            width: geometry.size.width,
-                            height: totalH * 0.64
+                artwork
+                    .frame(
+                        width: geometry.size.width,
+                        height: totalH * 0.64
+                    )
+                    .clipped()
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black, location: 0.0),
+                                .init(color: .black, location: 0.68),
+                                .init(color: .clear, location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
                         )
-                        .clipped()
-                        .mask(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .black, location: 0.0),
-                                    .init(color: .black, location: 0.68),
-                                    .init(color: .clear, location: 1.0)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
+                    )
+                    .overlay(alignment: .top) {
+                        LinearGradient(
+                            colors: [
+                                Color.black.opacity(0.24),
+                                Color.clear
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
                         )
-                        .overlay(alignment: .top) {
-                            LinearGradient(
-                                colors: [
-                                    Color.black.opacity(colorScheme == .dark ? 0.35 : 0.14),
-                                    Color.clear
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .frame(height: geometry.safeAreaInsets.top + 64)
-                            .allowsHitTesting(false)
-                        }
+                        .frame(height: geometry.safeAreaInsets.top + 64)
                         .allowsHitTesting(false)
-                        .transition(.opacity)
-                }
+                    }
+                    .scaleEffect(isImmersiveArtwork ? 1.0 : 1.06, anchor: .top)
+                    .blur(radius: isImmersiveArtwork ? 0 : 18)
+                    .opacity(isImmersiveArtwork ? 1 : 0)
+                    .allowsHitTesting(false)
+                    .animation(.easeInOut(duration: 0.42), value: isImmersiveArtwork)
+                    .zIndex(2)
 
                 VStack(spacing: 0) {
                     if !settings.audioOnlyMode && np.isVideoMode && np.hasVideo {
                         musicVideoContent
                     } else if showQueue {
                         queueContent(horizontalPadding: horizontalPadding)
+                            .transition(.opacity)
                     } else {
                         mainPlayerLayout(geometry: geometry, horizontalPadding: horizontalPadding, isCompact: isCompact)
+                            .transition(.opacity)
                     }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.top, geometry.safeAreaInsets.top)
                 .padding(.bottom, geometry.safeAreaInsets.bottom)
+                .zIndex(3)
             }
+            .environment(\.colorScheme, .dark)
             .frame(
                 width: geometry.size.width,
                 height: geometry.size.height + geometry.safeAreaInsets.top + geometry.safeAreaInsets.bottom
@@ -130,8 +135,8 @@ struct FullPlayerView: View {
                 }
             }
             .offset(y: -geometry.safeAreaInsets.top + collapseOffset)
-            .animation(.easeInOut(duration: 0.35), value: showQueue)
-            .animation(.spring(response: 0.5, dampingFraction: 0.86), value: showLyrics)
+            .animation(.easeInOut(duration: 0.24), value: showQueue)
+            .animation(.spring(response: 0.42, dampingFraction: 0.88), value: showLyrics)
             .simultaneousGesture(collapseDrag)
             .onChange(of: np.videoId) { _, _ in
                 np.isVideoMode = false
@@ -194,7 +199,7 @@ struct FullPlayerView: View {
             HStack(spacing: 8) {
                 Button {
                     Haptics.light()
-                    withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
+                    withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
                         showQueue = false
                         showLyrics = true
                     }
@@ -250,7 +255,7 @@ struct FullPlayerView: View {
 
         if !showLyrics {
             topBar
-                .transition(.opacity)
+                .transition(.move(edge: .top).combined(with: .opacity))
         }
 
         heroLayout {
@@ -259,9 +264,10 @@ struct FullPlayerView: View {
                     .frame(width: 54, height: 54)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .shadow(color: Color.black.opacity(0.35), radius: 8, y: 4)
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
                     .onTapGesture {
                         Haptics.light()
-                        withAnimation(.spring(response: 0.5, dampingFraction: 0.86)) {
+                        withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
                             showLyrics = false
                         }
                     }
@@ -277,7 +283,7 @@ struct FullPlayerView: View {
 
             if showLyrics {
                 lyricsHeaderButtons
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    .transition(.opacity.combined(with: .scale(scale: 0.88)))
             }
         }
         .padding(.horizontal, showLyrics ? 16 : 0)
@@ -285,13 +291,9 @@ struct FullPlayerView: View {
         .padding(.bottom, showLyrics ? 4 : (isCompact ? 14 : 24))
 
         if showLyrics {
-            LyricsScrollSection(
-                showTranslation: $showTranslation,
-                isTranslating: $isTranslating,
-                hasLyrics: $hasLyrics
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .transition(.opacity)
+            LyricsScrollSection()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
         }
 
         FullPlayerProgressSlider(horizontalPadding: horizontalPadding)
@@ -303,74 +305,48 @@ struct FullPlayerView: View {
             FullPlayerVolumeSlider()
                 .padding(.horizontal, horizontalPadding)
                 .padding(.bottom, isCompact ? 14 : 22)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
         }
     }
 
     private var lyricsHeaderButtons: some View {
-        HStack(spacing: 8) {
-            Button {
-                Haptics.light()
-                withAnimation(.spring(response: 0.5, dampingFraction: 0.86)) {
-                    showLyrics = false
-                }
-            } label: {
-                Image(systemName: "quote.bubble.fill")
-                    .font(.system(size: 17, weight: .semibold, design: .rounded))
-                    .foregroundStyle(AudiaTheme.textPrimary)
-                    .frame(width: 40, height: 40)
-                    .contentShape(Circle())
-                    .audiaGlassCircle(isActive: true)
+        Button {
+            Haptics.light()
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
+                showLyrics = false
             }
-            .buttonStyle(BouncyScaleButtonStyle(scale: 0.88))
-            .accessibilityLabel("Hide lyrics")
-
-            Button {
-                Haptics.toggle()
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    showTranslation.toggle()
-                }
-            } label: {
-                ZStack {
-                    if isTranslating {
-                        ProgressView()
-                            .tint(AudiaTheme.textPrimary)
-                            .scaleEffect(0.8)
-                    } else {
-                        Image(systemName: "translate")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(AudiaTheme.textPrimary)
-                    }
-                }
+        } label: {
+            Image(systemName: "quote.bubble.fill")
+                .font(.system(size: 17, weight: .semibold, design: .rounded))
+                .foregroundStyle(AudiaTheme.textPrimary)
                 .frame(width: 40, height: 40)
                 .contentShape(Circle())
-                .audiaGlassCircle(isActive: showTranslation)
-            }
-            .buttonStyle(BouncyScaleButtonStyle(scale: 0.88))
-            .disabled(!hasLyrics)
-            .opacity(hasLyrics ? 1 : 0.4)
-            .accessibilityLabel("Translate lyrics")
+                .audiaGlassCircle(isActive: true)
         }
+        .buttonStyle(BouncyScaleButtonStyle(scale: 0.88))
+        .accessibilityLabel("Hide lyrics")
     }
 
 private struct LyricsAmbientBackgroundView: View {
-    let colorScheme: ColorScheme
+    let isLyricsMode: Bool
     private let np = NowPlaying.shared
 
     var body: some View {
-        let isDark = colorScheme == .dark
         GeometryReader { geo in
             ZStack {
                 if let primary = np.dominantColors.first {
                     let secondary = np.dominantColors.count > 1 ? np.dominantColors[1] : primary
                     LinearGradient(
-                        colors: isDark
-                            ? [primary.opacity(0.75), secondary.opacity(0.45), Color.black.opacity(0.88)]
-                            : [primary.opacity(0.28), secondary.opacity(0.18), Color.white.opacity(0.92)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+                        stops: [
+                            .init(color: primary, location: 0.0),
+                            .init(color: primary, location: 0.42),
+                            .init(color: secondary, location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
                 } else {
-                    AudiaTheme.background
+                    Color(white: 0.12)
                 }
 
                 if let uiImage = np.thumbnailUIImage {
@@ -379,24 +355,18 @@ private struct LyricsAmbientBackgroundView: View {
                         .scaledToFill()
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
-                        .saturation(isDark ? 1.45 : 1.15)
-                        .blur(radius: 85)
-                        .scaleEffect(1.3)
-                        .opacity(isDark ? 0.55 : 0.24)
+                        .saturation(isLyricsMode ? 1.4 : 1.3)
+                        .blur(radius: 80)
+                        .scaleEffect(isLyricsMode ? 1.32 : 1.22)
+                        .opacity(isLyricsMode ? 0.36 : 0.24)
                 }
 
                 LinearGradient(
-                    stops: isDark
-                        ? [
-                            .init(color: Color.black.opacity(0.28), location: 0.0),
-                            .init(color: Color.black.opacity(0.15), location: 0.45),
-                            .init(color: Color.black.opacity(0.52), location: 1.0)
-                        ]
-                        : [
-                            .init(color: Color.white.opacity(0.55), location: 0.0),
-                            .init(color: Color.white.opacity(0.38), location: 0.45),
-                            .init(color: Color.white.opacity(0.65), location: 1.0)
-                        ],
+                    stops: [
+                        .init(color: Color.black.opacity(isLyricsMode ? 0.24 : 0.14), location: 0.0),
+                        .init(color: Color.black.opacity(isLyricsMode ? 0.08 : 0.0), location: 0.35),
+                        .init(color: Color.black.opacity(isLyricsMode ? 0.22 : 0.12), location: 1.0)
+                    ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -406,6 +376,7 @@ private struct LyricsAmbientBackgroundView: View {
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .animation(.easeInOut(duration: 0.65), value: np.videoId)
+        .animation(.easeInOut(duration: 0.42), value: isLyricsMode)
     }
 }
 
@@ -463,11 +434,13 @@ private struct LyricsAmbientBackgroundView: View {
     private var collapseDrag: some Gesture {
         DragGesture(minimumDistance: 12)
             .onChanged { value in
+                guard !showQueue else { return }
                 guard value.translation.height > 0,
                       value.translation.height > abs(value.translation.width) else { return }
                 collapseOffset = value.translation.height
             }
             .onEnded { value in
+                guard !showQueue else { return }
                 let isVertical = value.translation.height > abs(value.translation.width)
                 let shouldCollapse = isVertical && (
                     value.translation.height > 140 ||
@@ -505,7 +478,7 @@ private struct LyricsAmbientBackgroundView: View {
                     } label: {
                         Image(systemName: isLiked ? "heart.fill" : "heart")
                             .font(.satoshi(size: 22, weight: .medium))
-                            .foregroundStyle(isLiked ? AudiaTheme.primary : AudiaTheme.textSecondary)
+                            .foregroundStyle(isLiked ? Color.white : Color.white.opacity(0.76))
                             .contentTransition(.symbolEffect(.replace))
                             .frame(width: 36, height: 28)
                             .contentShape(Rectangle())
@@ -519,7 +492,7 @@ private struct LyricsAmbientBackgroundView: View {
             Button(action: handleArtistTap) {
                 Text(np.displayArtist)
                     .font(.system(size: showLyrics ? 14.5 : 15, weight: .medium, design: .rounded))
-                    .foregroundColor(AudiaTheme.textSecondary)
+                    .foregroundColor(Color.white.opacity(0.76))
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .contentShape(Rectangle())
@@ -674,13 +647,13 @@ private struct FullPlayerProgressSlider: View {
                     ? TimeInterval(editingProgress) * np.duration
                     : np.currentTime))
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(AudiaTheme.textSecondary)
+                    .foregroundStyle(Color.white.opacity(0.76))
 
                 Spacer()
 
                 Text(DurationFormat.playbackTime(np.duration))
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(AudiaTheme.textSecondary)
+                    .foregroundStyle(Color.white.opacity(0.76))
             }
         }
         .padding(.horizontal, horizontalPadding)
@@ -770,7 +743,7 @@ private struct ArtistTapButtonStyle: ButtonStyle {
     }
 }
 
-private struct FullPlayerVolumeSlider: View {
+struct FullPlayerVolumeSlider: View {
     @StateObject private var volumeObserver = SystemVolumeObserver()
     @State private var isDragging = false
 
@@ -782,7 +755,7 @@ private struct FullPlayerVolumeSlider: View {
             } label: {
                 Image(systemName: volumeObserver.volume < 0.01 ? "speaker.slash.fill" : "speaker.fill")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(AudiaTheme.textSecondary)
+                    .foregroundStyle(Color.white.opacity(0.76))
                     .frame(width: 20, height: 24)
                     .contentShape(Rectangle())
             }
@@ -836,7 +809,7 @@ private struct FullPlayerVolumeSlider: View {
             } label: {
                 Image(systemName: "speaker.wave.3.fill")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(AudiaTheme.textSecondary)
+                    .foregroundStyle(Color.white.opacity(0.76))
                     .frame(width: 20, height: 24)
                     .contentShape(Rectangle())
             }

@@ -90,7 +90,7 @@ extension HomePageParser {
                 return parseTwoRowItem(twoRow)
             }
             if let responsiveList = itemDict["musicResponsiveListItemRenderer"] as? [String: Any] {
-                return SongItem.from(responsiveList).map { YTItem.song($0) }
+                return YTItem.fromResponsiveListItem(responsiveList)
             }
             return nil
         }

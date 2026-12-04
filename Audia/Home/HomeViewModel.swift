@@ -30,6 +30,7 @@ final class HomeViewModel {
 
     private var cachedLocalSections: [HomeSection] = []
     private var cachedPhase2Sections: [HomeSection] = []
+    private var podcastFilter: PodcastFilterSnapshot = .empty
 
     private let cleanup = HomeViewModelCleanup()
 
@@ -58,17 +59,20 @@ final class HomeViewModel {
         Task { @MainActor [weak self] in
             guard let self else { return }
             let settings = SettingsStore.shared
+            async let pf = DatabaseService.shared.fetchPodcastFilterSnapshot()
             async let qp: HomeSection = settings.showQuickPicks
                 ? await personalization.buildQuickPicks(limit: max(settings.topListsLength, 16))
                 : .quickPicks(items: [])
             async let kl: HomeSection = await personalization.buildKeepListening()
-            let (qpResult, klResult) = await (qp, kl)
+            let (pfResult, qpResult, klResult) = await (pf, qp, kl)
+            self.podcastFilter = pfResult
             var local: [HomeSection] = []
             if !qpResult.items.isEmpty { local.append(qpResult) }
             if !klResult.items.isEmpty { local.append(klResult) }
             self.cachedLocalSections = local
             self.mergeSections()
             await self.personalization.drainEnrichments()
+            self.podcastFilter = await DatabaseService.shared.fetchPodcastFilterSnapshot()
             let refreshed = await self.personalization.buildKeepListening()
             var merged = local
             merged.removeAll { section in
@@ -148,12 +152,14 @@ final class HomeViewModel {
 
     private func storeLocalSections() async {
         let settings = SettingsStore.shared
+        async let pf = DatabaseService.shared.fetchPodcastFilterSnapshot()
         async let qp: HomeSection = settings.showQuickPicks
             ? personalization.buildQuickPicks(limit: max(settings.topListsLength, 16))
             : .quickPicks(items: [])
         async let kl: HomeSection = personalization.buildKeepListening()
 
-        let (qpResult, klResult) = await (qp, kl)
+        let (pfResult, qpResult, klResult) = await (pf, qp, kl)
+        podcastFilter = pfResult
 
         var local: [HomeSection] = []
         if !qpResult.items.isEmpty { local.append(qpResult) }
@@ -269,6 +275,14 @@ final class HomeViewModel {
     private func orderSections(_ sections: [HomeSection]) -> [HomeSection] {
         let filtered = sections.compactMap { section -> HomeSection? in
             let title = section.displayTitle.lowercased()
+            // Keep all podcasts/episodes in the dedicated Podcasts tab, never on Music Home.
+            if title.contains("podcast")
+                || title.contains("episode")
+                || title.contains("your shows")
+                || title.contains("shows for you")
+                || title.contains("audiobook") {
+                return nil
+            }
             if isHomeChipActive {
                 // Ignore generic unauthenticated server "Quick picks" shelves on Home so they never overwrite or duplicate local personalization
                 if case .homePageSection = section, (title == "quick picks" || title.contains("quick pick")) {
@@ -426,6 +440,9 @@ final class HomeViewModel {
         }
 
         let filteredItems = section.items.filter { item in
+            if podcastFilter.isPodcastYTItem(item) {
+                return false
+            }
             if SettingsStore.shared.audioOnlyMode && item.isMusicVideo {
                 return false
             }
@@ -447,6 +464,9 @@ final class HomeViewModel {
                 return .quickPicks(items: [])
             }
             let filteredSectionItems = sectionData.items.filter { item in
+                if podcastFilter.isPodcastYTItem(item) {
+                    return false
+                }
                 if SettingsStore.shared.audioOnlyMode && item.isMusicVideo {
                     return false
                 }

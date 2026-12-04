@@ -1,0 +1,918 @@
+//
+//  NativeAudioEngine.swift
+//  Audia
+//
+//  Native iOS AVAudioEngine playback graph fed by FFmpeg (Libavformat +
+//  Libavcodec + Libswresample with SoX resampler). Keeps AVAudioSession cleanly
+//  in music (.default + .longFormAudio) mode, applies 10-band AVAudioUnitEQ,
+//  Apple PeakLimiter true-peak protection, Haas/M-S spatial DSP, and variable
+//  rate without pitch shift.
+//
+
+import AudioToolbox
+import AVFoundation
+import Foundation
+import Libavcodec
+import Libavformat
+import Libavutil
+import Libswresample
+import Synchronization
+
+// MARK: - FFmpeg Error & Interrupt Helpers
+
+private let ffmpegErrorEOF: Int32 = -Int32(bitPattern: 0x2046_4F45) // FFERRTAG('E','O','F',' ')
+private let ffmpegErrorAgain: Int32 = -Int32(EAGAIN)
+
+private final class DecodeSessionState: @unchecked Sendable {
+    let cancelled = Atomic<Bool>(false)
+    let pendingSeek = Atomic<Int64>(-1)
+    func cancel() {
+        cancelled.store(true, ordering: .releasing)
+    }
+}
+
+private func nativeAudioInterruptCallback(_ opaque: UnsafeMutableRawPointer?) -> Int32 {
+    guard let opaque else { return 0 }
+    let token = Unmanaged<DecodeSessionState>.fromOpaque(opaque).takeUnretainedValue()
+    return token.cancelled.load(ordering: .acquiring) ? 1 : 0
+}
+
+// MARK: - Lock-Free SPSC Stereo Float32 Ring Buffer
+
+private final class PCMFloatRingBuffer: @unchecked Sendable {
+    let capacity: Int
+    private let mask: Int
+    private let left: UnsafeMutablePointer<Float>
+    private let right: UnsafeMutablePointer<Float>
+    private let writeIndex = Atomic<Int>(0)
+    private let readIndex = Atomic<Int>(0)
+
+    init(capacityPowerOfTwo: Int = 524_288) {
+        self.capacity = capacityPowerOfTwo
+        self.mask = capacityPowerOfTwo - 1
+        self.left = .allocate(capacity: capacityPowerOfTwo)
+        self.right = .allocate(capacity: capacityPowerOfTwo)
+        self.left.initialize(repeating: 0, count: capacityPowerOfTwo)
+        self.right.initialize(repeating: 0, count: capacityPowerOfTwo)
+    }
+
+    deinit {
+        left.deallocate()
+        right.deallocate()
+    }
+
+    var availableToRead: Int {
+        let w = writeIndex.load(ordering: .acquiring)
+        let r = readIndex.load(ordering: .acquiring)
+        return max(0, w - r)
+    }
+
+    var availableToWrite: Int {
+        let w = writeIndex.load(ordering: .acquiring)
+        let r = readIndex.load(ordering: .acquiring)
+        return max(0, capacity - (w - r))
+    }
+
+    /// Only call while the audio render callback is gated off (`isFlushing == true`).
+    func reset() {
+        readIndex.store(0, ordering: .releasing)
+        writeIndex.store(0, ordering: .releasing)
+    }
+
+    func write(leftSrc: UnsafePointer<Float>, rightSrc: UnsafePointer<Float>, count: Int) -> Int {
+        let r = readIndex.load(ordering: .acquiring)
+        let w = writeIndex.load(ordering: .relaxed)
+        let free = capacity - (w - r)
+        let toWrite = min(count, free)
+        guard toWrite > 0 else { return 0 }
+
+        let start = w & mask
+        let firstChunk = min(toWrite, capacity - start)
+        (left + start).update(from: leftSrc, count: firstChunk)
+        (right + start).update(from: rightSrc, count: firstChunk)
+
+        let remainder = toWrite - firstChunk
+        if remainder > 0 {
+            left.update(from: leftSrc + firstChunk, count: remainder)
+            right.update(from: rightSrc + firstChunk, count: remainder)
+        }
+
+        writeIndex.store(w &+ toWrite, ordering: .releasing)
+        return toWrite
+    }
+
+    func read(leftDst: UnsafeMutablePointer<Float>, rightDst: UnsafeMutablePointer<Float>, count: Int) -> Int {
+        let w = writeIndex.load(ordering: .acquiring)
+        let r = readIndex.load(ordering: .relaxed)
+        let avail = w - r
+        let toRead = min(count, avail)
+        guard toRead > 0 else { return 0 }
+
+        let start = r & mask
+        let firstChunk = min(toRead, capacity - start)
+        leftDst.update(from: left + start, count: firstChunk)
+        rightDst.update(from: right + start, count: firstChunk)
+
+        let remainder = toRead - firstChunk
+        if remainder > 0 {
+            (leftDst + firstChunk).update(from: left, count: remainder)
+            (rightDst + firstChunk).update(from: right, count: remainder)
+        }
+
+        readIndex.store(r &+ toRead, ordering: .releasing)
+        return toRead
+    }
+}
+
+// MARK: - Render DSP State (Realtime Safe)
+
+private final class RenderDSPState: @unchecked Sendable {
+    let ring = PCMFloatRingBuffer()
+    let isPaused = Atomic<Bool>(true)
+    let isFlushing = Atomic<Bool>(false)
+    let inRender = Atomic<Bool>(false)
+    let decoderFinished = Atomic<Bool>(false)
+    let eofDelivered = Atomic<Bool>(false)
+    let isBuffering = Atomic<Bool>(false)
+
+    // Clock tracking (source frames consumed at 48 kHz)
+    let baseTimeHundredthsMs = Atomic<Int64>(0) // time * 100_000 for lock-free double precision
+    let framesRendered = Atomic<Int64>(0)
+
+    // Spatial DSP parameters (read lock-free on render thread)
+    // modeRaw: 0 = off, 1 = natural, 2 = wideStereo, 3 = surround3D, 4 = concertHall
+    let spatialMode = Atomic<Int>(0)
+
+    // Pre-allocated Haas crossfeed circular delay line (0.35 ms @ 48 kHz = 17 samples)
+    private let delayCapacity = 64
+    private let delaySamples = 17
+    private let delayL: UnsafeMutablePointer<Float>
+    private let delayR: UnsafeMutablePointer<Float>
+    private var delayCursor = 0
+
+    var onEndOfFile: (@Sendable () -> Void)?
+
+    init() {
+        delayL = .allocate(capacity: delayCapacity)
+        delayR = .allocate(capacity: delayCapacity)
+        delayL.initialize(repeating: 0, count: delayCapacity)
+        delayR.initialize(repeating: 0, count: delayCapacity)
+    }
+
+    deinit {
+        delayL.deallocate()
+        delayR.deallocate()
+    }
+
+    var currentTimeSeconds: TimeInterval {
+        let base = Double(baseTimeHundredthsMs.load(ordering: .acquiring)) / 100_000.0
+        let frames = Double(framesRendered.load(ordering: .acquiring))
+        return max(0, base + frames / 48_000.0)
+    }
+
+    func setClockBase(_ seconds: TimeInterval) {
+        framesRendered.store(0, ordering: .releasing)
+        baseTimeHundredthsMs.store(Int64((max(0, seconds) * 100_000.0).rounded()), ordering: .releasing)
+    }
+
+    func beginFlush() {
+        isFlushing.store(true, ordering: .sequentiallyConsistent)
+        while inRender.load(ordering: .sequentiallyConsistent) {
+            Thread.sleep(forTimeInterval: 0.0005)
+        }
+        ring.reset()
+        delayL.initialize(repeating: 0, count: delayCapacity)
+        delayR.initialize(repeating: 0, count: delayCapacity)
+        delayCursor = 0
+        decoderFinished.store(false, ordering: .releasing)
+        eofDelivered.store(false, ordering: .releasing)
+    }
+
+    func endFlush() {
+        isFlushing.store(false, ordering: .sequentiallyConsistent)
+    }
+
+    func render(frameCount: Int, outL: UnsafeMutablePointer<Float>, outR: UnsafeMutablePointer<Float>) {
+        inRender.store(true, ordering: .sequentiallyConsistent)
+        defer { inRender.store(false, ordering: .sequentiallyConsistent) }
+
+        if isFlushing.load(ordering: .sequentiallyConsistent) || isPaused.load(ordering: .acquiring) {
+            outL.initialize(repeating: 0, count: frameCount)
+            outR.initialize(repeating: 0, count: frameCount)
+            return
+        }
+
+        let readCount = ring.read(leftDst: outL, rightDst: outR, count: frameCount)
+        if readCount > 0 {
+            isBuffering.store(false, ordering: .releasing)
+            _ = framesRendered.add(Int64(readCount), ordering: .relaxed)
+        }
+
+        if readCount < frameCount {
+            (outL + readCount).initialize(repeating: 0, count: frameCount - readCount)
+            (outR + readCount).initialize(repeating: 0, count: frameCount - readCount)
+            if decoderFinished.load(ordering: .acquiring) {
+                if !eofDelivered.exchange(true, ordering: .acquiringAndReleasing) {
+                    onEndOfFile?()
+                }
+            } else {
+                isBuffering.store(true, ordering: .releasing)
+            }
+        }
+
+        guard readCount > 0 else { return }
+
+        let mode = spatialMode.load(ordering: .acquiring)
+        guard mode != 0 else { return }
+
+        switch mode {
+        case 1:
+            // Natural: subtle 0.35 ms Haas crossfeed for speaker-like imaging on headphones
+            let mask = delayCapacity - 1
+            for i in 0..<readCount {
+                let l = outL[i]
+                let r = outR[i]
+                let readPos = (delayCursor - delaySamples) & mask
+                let dR = delayR[readPos]
+                let dL = delayL[readPos]
+                delayL[delayCursor] = l
+                delayR[delayCursor] = r
+                delayCursor = (delayCursor + 1) & mask
+                outL[i] = 0.94 * l + 0.06 * dR
+                outR[i] = 0.94 * r + 0.06 * dL
+            }
+        case 2:
+            // Wide Stereo: mid-preserving M/S lift
+            for i in 0..<readCount {
+                let l = outL[i]
+                let r = outR[i]
+                outL[i] = 1.02 * l - 0.06 * r
+                outR[i] = -0.06 * l + 1.02 * r
+            }
+        case 3:
+            // Surround 3D
+            for i in 0..<readCount {
+                let l = outL[i]
+                let r = outR[i]
+                outL[i] = 1.05 * l - 0.11 * r
+                outR[i] = -0.11 * l + 1.05 * r
+            }
+        case 4:
+            // Concert Hall
+            for i in 0..<readCount {
+                let l = outL[i]
+                let r = outR[i]
+                outL[i] = 1.05 * l - 0.13 * r
+                outR[i] = -0.13 * l + 1.05 * r
+            }
+        default:
+            break
+        }
+    }
+}
+
+// MARK: - NativeAudioEngine
+
+@MainActor
+final class NativeAudioEngine {
+    nonisolated static let engineSampleRate: Double = 48_000
+
+    private let engine = AVAudioEngine()
+    private let dsp = RenderDSPState()
+    private let eqNode = AVAudioUnitEQ(numberOfBands: equalizerFrequencies.count)
+    private let timePitch = AVAudioUnitTimePitch()
+    private let peakLimiter: AVAudioUnitEffect
+    private var sourceNode: AVAudioSourceNode?
+    private let graphFormat = AVAudioFormat(
+        commonFormat: .pcmFormatFloat32,
+        sampleRate: NativeAudioEngine.engineSampleRate,
+        channels: 2,
+        interleaved: false
+    )!
+
+    private let decodeQueue = DispatchQueue(label: "com.akshayysk.NativeAudioEngine.decode", qos: .userInitiated)
+    private var activeGeneration = 0
+    private var activeSession: DecodeSessionState?
+
+    private(set) var isPlaying = false
+    private(set) var isLoading = false
+    private(set) var isSeeking = false
+    private(set) var duration: TimeInterval = 0
+    private(set) var currentSpeed: Double = 1.0
+    private(set) var currentURL: String?
+
+    var currentTime: TimeInterval {
+        let t = dsp.currentTimeSeconds
+        return duration > 0 ? min(duration, t) : t
+    }
+
+    var isBufferingOrSeeking: Bool {
+        if isLoading || isSeeking { return true }
+        return isPlaying && dsp.isBuffering.load(ordering: .acquiring)
+    }
+
+    var onLoaded: ((TimeInterval) -> Void)?
+    var onEndOfFile: ((Bool) -> Void)? // isError
+    var onDurationUpdated: ((TimeInterval) -> Void)?
+
+    init() {
+        let limiterDesc = AudioComponentDescription(
+            componentType: kAudioUnitType_Effect,
+            componentSubType: kAudioUnitSubType_PeakLimiter,
+            componentManufacturer: kAudioUnitManufacturer_Apple,
+            componentFlags: 0,
+            componentFlagsMask: 0
+        )
+        self.peakLimiter = AVAudioUnitEffect(audioComponentDescription: limiterDesc)
+
+        setupGraph()
+        observeEngineConfigChanges()
+    }
+
+    private func setupGraph() {
+        let dspRef = dsp
+        let source = AVAudioSourceNode(format: graphFormat) { _, _, frameCount, audioBufferList -> OSStatus in
+            let abl = UnsafeMutableAudioBufferListPointer(audioBufferList)
+            guard abl.count >= 2,
+                  let ptrL = abl[0].mData?.assumingMemoryBound(to: Float.self),
+                  let ptrR = abl[1].mData?.assumingMemoryBound(to: Float.self) else {
+                return noErr
+            }
+            dspRef.render(frameCount: Int(frameCount), outL: ptrL, outR: ptrR)
+            return noErr
+        }
+        self.sourceNode = source
+
+        dspRef.onEndOfFile = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.isPlaying else { return }
+                self.isPlaying = false
+                self.dsp.isPaused.store(true, ordering: .releasing)
+                self.onEndOfFile?(false)
+            }
+        }
+
+        // Configure 10 parametric EQ bands
+        for index in equalizerFrequencies.indices {
+            guard eqNode.bands.indices.contains(index),
+                  equalizerQFactors.indices.contains(index) else { continue }
+            let band = eqNode.bands[index]
+            band.filterType = .parametric
+            band.frequency = Float(equalizerFrequencies[index])
+            band.bandwidth = Float(Self.qToOctaveBandwidth(equalizerQFactors[index]))
+            band.gain = 0
+            band.bypass = true
+        }
+        eqNode.bypass = true
+
+        timePitch.rate = 1.0
+        timePitch.pitch = 0.0
+        timePitch.bypass = true
+
+        engine.attach(source)
+        engine.attach(timePitch)
+        engine.attach(eqNode)
+        engine.attach(peakLimiter)
+
+        engine.connect(source, to: timePitch, format: graphFormat)
+        engine.connect(timePitch, to: eqNode, format: graphFormat)
+        engine.connect(eqNode, to: peakLimiter, format: graphFormat)
+        engine.connect(peakLimiter, to: engine.mainMixerNode, format: graphFormat)
+
+        configurePeakLimiter()
+        engine.prepare()
+    }
+
+    private func configurePeakLimiter() {
+        let au = peakLimiter.audioUnit
+        AudioUnitSetParameter(au, kLimiterParam_AttackTime, kAudioUnitScope_Global, 0, 0.002, 0)
+        AudioUnitSetParameter(au, kLimiterParam_DecayTime, kAudioUnitScope_Global, 0, 0.05, 0)
+        AudioUnitSetParameter(au, kLimiterParam_PreGain, kAudioUnitScope_Global, 0, 0.0, 0)
+    }
+
+    private static func qToOctaveBandwidth(_ q: Double) -> Double {
+        let inv2Q = 1.0 / (2.0 * max(0.2, q))
+        return (2.0 / log(2.0)) * asinh(inv2Q)
+    }
+
+    private func observeEngineConfigChanges() {
+        NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.isPlaying && !self.engine.isRunning {
+                    self.startEngineIfNeeded()
+                }
+            }
+        }
+    }
+
+    private func startEngineIfNeeded() {
+        guard !engine.isRunning else { return }
+        do {
+            try engine.start()
+        } catch {
+            Log.player.error("AVAudioEngine start failed: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - Public Control
+
+    func loadAndPlay(url: String, startAt: TimeInterval = 0) {
+        activeGeneration &+= 1
+        let gen = activeGeneration
+        activeSession?.cancel()
+
+        let session = DecodeSessionState()
+        activeSession = session
+
+        currentURL = url
+        isLoading = true
+        isSeeking = false
+        isPlaying = true
+        duration = 0
+
+        dsp.beginFlush()
+        dsp.setClockBase(startAt)
+        dsp.isPaused.store(false, ordering: .releasing)
+        dsp.endFlush()
+
+        startEngineIfNeeded()
+
+        let dspRef = dsp
+        let caPath = Bundle.main.path(forResource: "cacert", ofType: "pem")
+
+        decodeQueue.async { [weak self] in
+            Self.runDecodeLoop(
+                urlString: url,
+                startAt: startAt,
+                caPath: caPath,
+                session: session,
+                dsp: dspRef,
+                onDuration: { dur in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.activeGeneration == gen else { return }
+                        self.duration = dur
+                        self.onDurationUpdated?(dur)
+                    }
+                },
+                onReady: { dur in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.activeGeneration == gen else { return }
+                        self.isLoading = false
+                        if dur > 0 { self.duration = dur }
+                        self.onLoaded?(dur)
+                    }
+                },
+                onSeekCompleted: {
+                    Task { @MainActor [weak self] in
+                        guard let self, self.activeGeneration == gen else { return }
+                        self.isSeeking = false
+                    }
+                },
+                onError: {
+                    Task { @MainActor [weak self] in
+                        guard let self, self.activeGeneration == gen else { return }
+                        self.isLoading = false
+                        self.isSeeking = false
+                        self.isPlaying = false
+                        self.dsp.isPaused.store(true, ordering: .releasing)
+                        self.onEndOfFile?(true)
+                    }
+                }
+            )
+        }
+    }
+
+    func setPaused(_ paused: Bool) {
+        isPlaying = !paused
+        dsp.isPaused.store(paused, ordering: .releasing)
+        if !paused {
+            startEngineIfNeeded()
+        }
+    }
+
+    func stop() {
+        activeGeneration &+= 1
+        activeSession?.cancel()
+        activeSession = nil
+        isPlaying = false
+        isLoading = false
+        isSeeking = false
+        currentURL = nil
+        dsp.isPaused.store(true, ordering: .releasing)
+        dsp.beginFlush()
+        dsp.endFlush()
+        if engine.isRunning {
+            engine.pause()
+        }
+    }
+
+    func seek(to time: TimeInterval) {
+        let clamped = max(0, duration > 0 ? min(duration, time) : time)
+        isSeeking = true
+        dsp.setClockBase(clamped)
+        activeSession?.pendingSeek.store(Int64((clamped * 100_000.0).rounded()), ordering: .releasing)
+    }
+
+    func setSpeed(_ speed: Double) {
+        let clamped = min(2.5, max(0.5, speed))
+        currentSpeed = clamped
+        timePitch.rate = Float(clamped)
+        timePitch.bypass = abs(clamped - 1.0) < 0.001
+    }
+
+    func setVolume(_ volume: Double) {
+        engine.mainMixerNode.outputVolume = Float(max(0, min(1, volume)))
+    }
+
+    func applyDSPSettings(
+        eqEnabled: Bool,
+        gains: [Double],
+        preampDb: Double,
+        normalizationDb: Double?,
+        spatialMode: SpatialAudioMode
+    ) {
+        var totalGlobalDb = 0.0
+        if let norm = normalizationDb, norm.isFinite {
+            let normGain = norm <= -12.0 ? (-14.0 - norm) : -norm
+            totalGlobalDb += max(-12.0, min(4.0, normGain))
+        }
+
+        if eqEnabled {
+            // Keep gentle headroom (up to -3.5 dB) since Apple's PeakLimiter catches transients cleanly.
+            let rawHeadroom = EqualizerDSP.recommendedHeadroomDb(gains: gains, sampleRate: Self.engineSampleRate)
+            totalGlobalDb -= min(3.5, rawHeadroom * 0.65)
+            totalGlobalDb += preampDb
+
+            for index in equalizerFrequencies.indices {
+                guard eqNode.bands.indices.contains(index),
+                      gains.indices.contains(index),
+                      equalizerQFactors.indices.contains(index) else { continue }
+                let gain = gains[index]
+                let band = eqNode.bands[index]
+                band.frequency = Float(equalizerFrequencies[index])
+                band.bandwidth = Float(Self.qToOctaveBandwidth(equalizerQFactors[index]))
+                band.gain = Float(gain)
+                band.bypass = abs(gain) < 0.05
+            }
+        } else {
+            for band in eqNode.bands {
+                band.gain = 0
+                band.bypass = true
+            }
+        }
+
+        if spatialMode == .concertHall {
+            // Keep center warmth on band 0 if EQ isn't overriding it, or add gentle global headroom
+            if !eqEnabled {
+                eqNode.bands[0].frequency = 100
+                eqNode.bands[0].bandwidth = 1.2
+                eqNode.bands[0].gain = 1.2
+                eqNode.bands[0].bypass = false
+            }
+        }
+
+        totalGlobalDb += spatialMode.headroomDb
+        let clampedGlobal = Float(max(-24.0, min(12.0, totalGlobalDb)))
+        eqNode.globalGain = clampedGlobal
+        eqNode.bypass = !(eqEnabled || abs(clampedGlobal) > 0.05 || spatialMode == .concertHall)
+
+        let modeInt: Int
+        switch spatialMode {
+        case .off: modeInt = 0
+        case .natural: modeInt = 1
+        case .wideStereo: modeInt = 2
+        case .surround3D: modeInt = 3
+        case .concertHall: modeInt = 4
+        }
+        dsp.spatialMode.store(modeInt, ordering: .releasing)
+    }
+
+    // MARK: - FFmpeg Decode Worker
+
+    nonisolated private static func runDecodeLoop(
+        urlString: String,
+        startAt: TimeInterval,
+        caPath: String?,
+        session: DecodeSessionState,
+        dsp: RenderDSPState,
+        onDuration: @Sendable @escaping (TimeInterval) -> Void,
+        onReady: @Sendable @escaping (TimeInterval) -> Void,
+        onSeekCompleted: @Sendable @escaping () -> Void,
+        onError: @Sendable @escaping () -> Void
+    ) {
+        var fmtCtx: UnsafeMutablePointer<AVFormatContext>? = avformat_alloc_context()
+        guard fmtCtx != nil else {
+            onError()
+            return
+        }
+
+        let tokenPtr = Unmanaged.passRetained(session).toOpaque()
+        defer { Unmanaged<DecodeSessionState>.fromOpaque(tokenPtr).release() }
+
+        fmtCtx!.pointee.interrupt_callback.callback = nativeAudioInterruptCallback
+        fmtCtx!.pointee.interrupt_callback.opaque = tokenPtr
+
+        let openPath: String
+        if urlString.hasPrefix("file://"), let fileURL = URL(string: urlString) {
+            openPath = fileURL.path
+        } else {
+            openPath = urlString
+        }
+
+        var dict: OpaquePointer?
+        if openPath.hasPrefix("http") {
+            if let caPath {
+                av_dict_set(&dict, "cafile", caPath, 0)
+            }
+            let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 " +
+                "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+            av_dict_set(&dict, "user_agent", ua, 0)
+            av_dict_set(&dict, "reconnect", "1", 0)
+            av_dict_set(&dict, "reconnect_streamed", "1", 0)
+            av_dict_set(&dict, "reconnect_delay_max", "5", 0)
+            av_dict_set(&dict, "rw_timeout", "15000000", 0)
+            av_dict_set(&dict, "http_persistent", "1", 0)
+        }
+
+        let openRet = avformat_open_input(&fmtCtx, openPath, nil, &dict)
+        av_dict_free(&dict)
+
+        guard openRet >= 0, let fmt = fmtCtx else {
+            if fmtCtx != nil { avformat_close_input(&fmtCtx) }
+            if !session.cancelled.load(ordering: .acquiring) {
+                Log.player.error("FFmpeg open failed (\(openRet)) for \(openPath.prefix(80))")
+                onError()
+            }
+            return
+        }
+        defer { avformat_close_input(&fmtCtx) }
+
+        guard avformat_find_stream_info(fmt, nil) >= 0 else {
+            if !session.cancelled.load(ordering: .acquiring) { onError() }
+            return
+        }
+
+        var decoderPtr: UnsafePointer<AVCodec>?
+        let streamIndex = av_find_best_stream(fmt, AVMEDIA_TYPE_AUDIO, -1, -1, &decoderPtr, 0)
+        guard streamIndex >= 0,
+              let stream = fmt.pointee.streams[Int(streamIndex)],
+              let codecpar = stream.pointee.codecpar else {
+            if !session.cancelled.load(ordering: .acquiring) { onError() }
+            return
+        }
+
+        let codec = decoderPtr ?? avcodec_find_decoder(codecpar.pointee.codec_id)
+        guard let codec else {
+            if !session.cancelled.load(ordering: .acquiring) { onError() }
+            return
+        }
+
+        var codecCtx: UnsafeMutablePointer<AVCodecContext>? = avcodec_alloc_context3(codec)
+        guard let dec = codecCtx else {
+            if !session.cancelled.load(ordering: .acquiring) { onError() }
+            return
+        }
+        defer { avcodec_free_context(&codecCtx) }
+
+        guard avcodec_parameters_to_context(dec, codecpar) >= 0,
+              avcodec_open2(dec, codec, nil) >= 0 else {
+            if !session.cancelled.load(ordering: .acquiring) { onError() }
+            return
+        }
+
+        var totalDuration: TimeInterval = 0
+        if fmt.pointee.duration > 0 {
+            totalDuration = Double(fmt.pointee.duration) / Double(AV_TIME_BASE)
+        } else if stream.pointee.duration > 0 {
+            let tb = av_q2d(stream.pointee.time_base)
+            totalDuration = Double(stream.pointee.duration) * tb
+        }
+
+        if startAt > 0 {
+            let ts = Int64(startAt * Double(AV_TIME_BASE))
+            _ = avformat_seek_file(fmt, -1, Int64.min, ts, ts, 0)
+            avcodec_flush_buffers(dec)
+        }
+
+        onReady(totalDuration)
+        if totalDuration > 0 {
+            onDuration(totalDuration)
+        }
+
+        var packet: UnsafeMutablePointer<AVPacket>? = av_packet_alloc()
+        var frame: UnsafeMutablePointer<AVFrame>? = av_frame_alloc()
+        defer {
+            av_packet_free(&packet)
+            av_frame_free(&frame)
+        }
+        guard let pkt = packet, let frm = frame else { return }
+
+        var swrCtx: OpaquePointer?
+        defer { swr_free(&swrCtx) }
+        var swrInSampleRate: Int32 = 0
+        var swrInFormat: AVSampleFormat = AV_SAMPLE_FMT_NONE
+        var swrInChannels: Int32 = 0
+
+        let scratchCap = 16_384
+        let scratchL = UnsafeMutablePointer<Float>.allocate(capacity: scratchCap)
+        let scratchR = UnsafeMutablePointer<Float>.allocate(capacity: scratchCap)
+        defer {
+            scratchL.deallocate()
+            scratchR.deallocate()
+        }
+
+        var outLayout = AVChannelLayout()
+        av_channel_layout_default(&outLayout, 2)
+        defer { av_channel_layout_uninit(&outLayout) }
+
+        func ensureResampler(for frame: UnsafeMutablePointer<AVFrame>) -> Bool {
+            let inRate = frame.pointee.sample_rate > 0 ? frame.pointee.sample_rate : dec.pointee.sample_rate
+            let inFmt = AVSampleFormat(rawValue: frame.pointee.format)
+            let inCh = frame.pointee.ch_layout.nb_channels > 0
+                ? frame.pointee.ch_layout.nb_channels
+                : dec.pointee.ch_layout.nb_channels
+
+            if swrCtx != nil && swrInSampleRate == inRate && swrInFormat == inFmt && swrInChannels == inCh {
+                return true
+            }
+
+            swr_free(&swrCtx)
+            var inLayout = frame.pointee.ch_layout
+            if inLayout.nb_channels <= 0 {
+                av_channel_layout_default(&inLayout, max(1, inCh))
+            }
+            let ret = swr_alloc_set_opts2(
+                &swrCtx,
+                &outLayout,
+                AV_SAMPLE_FMT_FLTP,
+                Int32(NativeAudioEngine.engineSampleRate),
+                &inLayout,
+                inFmt,
+                inRate,
+                0,
+                nil
+            )
+            guard ret >= 0, let swr = swrCtx else {
+                Log.player.error("swr_alloc_set_opts2 failed: \(ret)")
+                return false
+            }
+            // High-quality Kaiser-windowed sinc resampling in libswresample (libsoxr is not bundled in MPVKit).
+            av_opt_set_int(UnsafeMutableRawPointer(swr), "filter_size", 32, 0)
+            av_opt_set_int(UnsafeMutableRawPointer(swr), "phase_shift", 10, 0)
+            av_opt_set_double(UnsafeMutableRawPointer(swr), "cutoff", 0.98, 0)
+            let initRet = swr_init(swr)
+            guard initRet >= 0 else {
+                Log.player.error("swr_init failed: \(initRet)")
+                swr_free(&swrCtx)
+                return false
+            }
+
+            swrInSampleRate = inRate
+            swrInFormat = inFmt
+            swrInChannels = inCh
+            return true
+        }
+
+        func writeDecodedFrame(_ frame: UnsafeMutablePointer<AVFrame>) {
+            guard ensureResampler(for: frame), let swr = swrCtx else { return }
+
+            let maxOut = Int(av_rescale_rnd(
+                swr_get_delay(swr, Int64(swrInSampleRate)) + Int64(frame.pointee.nb_samples),
+                Int64(NativeAudioEngine.engineSampleRate),
+                Int64(swrInSampleRate),
+                AV_ROUND_UP
+            ))
+            let outSamples = min(scratchCap, max(0, maxOut))
+            guard outSamples > 0 else { return }
+
+            var outPtrs: (UnsafeMutablePointer<UInt8>?, UnsafeMutablePointer<UInt8>?) = (
+                UnsafeMutableRawPointer(scratchL).assumingMemoryBound(to: UInt8.self),
+                UnsafeMutableRawPointer(scratchR).assumingMemoryBound(to: UInt8.self)
+            )
+            let converted: Int32 = withUnsafeMutablePointer(to: &outPtrs) { tuplePtr in
+                tuplePtr.withMemoryRebound(to: UnsafeMutablePointer<UInt8>?.self, capacity: 2) { outArr in
+                    withUnsafePointer(to: frame.pointee.extended_data) { _ in
+                        let inPtr = UnsafePointer<UnsafePointer<UInt8>?>(OpaquePointer(frame.pointee.extended_data))
+                        return swr_convert(swr, outArr, Int32(outSamples), inPtr, frame.pointee.nb_samples)
+                    }
+                }
+            }
+            guard converted > 0 else { return }
+
+            var offset = 0
+            let total = Int(converted)
+            samplesWritten += Int64(total)
+            while offset < total && !session.cancelled.load(ordering: .acquiring) {
+                if session.pendingSeek.load(ordering: .acquiring) >= 0 { break }
+                let written = dsp.ring.write(
+                    leftSrc: scratchL + offset,
+                    rightSrc: scratchR + offset,
+                    count: total - offset
+                )
+                offset += written
+                if offset < total {
+                    Thread.sleep(forTimeInterval: 0.005)
+                }
+            }
+        }
+
+        var reachedEOF = false
+        var packetsRead = 0
+        var framesDecoded = 0
+        var samplesWritten: Int64 = 0
+        while !session.cancelled.load(ordering: .acquiring) {
+            let pendingSeek = session.pendingSeek.exchange(-1, ordering: .acquiringAndReleasing)
+            if pendingSeek >= 0 {
+                let targetSec = Double(pendingSeek) / 100_000.0
+                let ts = Int64(targetSec * Double(AV_TIME_BASE))
+                dsp.beginFlush()
+                _ = avformat_seek_file(fmt, -1, Int64.min, ts, ts, 0)
+                avcodec_flush_buffers(dec)
+                if let swr = swrCtx { _ = swr_init(swr) }
+                dsp.setClockBase(targetSec)
+                dsp.endFlush()
+                reachedEOF = false
+                onSeekCompleted()
+            }
+
+            if reachedEOF {
+                // Keep thread alive briefly only if user seeks back before EOF drains
+                if dsp.eofDelivered.load(ordering: .acquiring) { break }
+                Thread.sleep(forTimeInterval: 0.02)
+                continue
+            }
+
+            while dsp.ring.availableToWrite < 16_384 && !session.cancelled.load(ordering: .acquiring) {
+                if session.pendingSeek.load(ordering: .acquiring) >= 0 { break }
+                Thread.sleep(forTimeInterval: 0.008)
+            }
+            if session.pendingSeek.load(ordering: .acquiring) >= 0 { continue }
+            if session.cancelled.load(ordering: .acquiring) { break }
+
+            let readRet = av_read_frame(fmt, pkt)
+            if readRet < 0 {
+                if readRet == ffmpegErrorEOF {
+                    // Drain decoder + resampler
+                    _ = avcodec_send_packet(dec, nil)
+                    while avcodec_receive_frame(dec, frm) >= 0 {
+                        framesDecoded += 1
+                        writeDecodedFrame(frm)
+                        av_frame_unref(frm)
+                    }
+                    if let swr = swrCtx {
+                        var outPtrs: (UnsafeMutablePointer<UInt8>?, UnsafeMutablePointer<UInt8>?) = (
+                            UnsafeMutableRawPointer(scratchL).assumingMemoryBound(to: UInt8.self),
+                            UnsafeMutableRawPointer(scratchR).assumingMemoryBound(to: UInt8.self)
+                        )
+                        let flushed: Int32 = withUnsafeMutablePointer(to: &outPtrs) { tuplePtr in
+                            tuplePtr.withMemoryRebound(to: UnsafeMutablePointer<UInt8>?.self, capacity: 2) { outArr in
+                                swr_convert(swr, outArr, Int32(scratchCap), nil, 0)
+                            }
+                        }
+                        if flushed > 0 {
+                            samplesWritten += Int64(flushed)
+                            var off = 0
+                            while off < Int(flushed) && !session.cancelled.load(ordering: .acquiring) {
+                                off += dsp.ring.write(leftSrc: scratchL + off, rightSrc: scratchR + off, count: Int(flushed) - off)
+                                if off < Int(flushed) { Thread.sleep(forTimeInterval: 0.005) }
+                            }
+                        }
+                    }
+                    Log.player.debug(
+                        "FFmpeg EOF packets=\(packetsRead) frames=\(framesDecoded) samples=\(samplesWritten)"
+                    )
+                    dsp.decoderFinished.store(true, ordering: .releasing)
+                    reachedEOF = true
+                    continue
+                } else if !session.cancelled.load(ordering: .acquiring) {
+                    Log.player.error("FFmpeg av_read_frame failed: \(readRet) packets=\(packetsRead)")
+                    onError()
+                    return
+                }
+                break
+            }
+
+            packetsRead += 1
+            defer { av_packet_unref(pkt) }
+            guard pkt.pointee.stream_index == streamIndex else { continue }
+
+            let sendRet = avcodec_send_packet(dec, pkt)
+            if sendRet < 0 && sendRet != ffmpegErrorAgain { continue }
+
+            while true {
+                let recvRet = avcodec_receive_frame(dec, frm)
+                if recvRet == ffmpegErrorAgain || recvRet == ffmpegErrorEOF || recvRet < 0 {
+                    break
+                }
+                framesDecoded += 1
+                writeDecodedFrame(frm)
+                av_frame_unref(frm)
+            }
+        }
+    }
+}

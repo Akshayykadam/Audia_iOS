@@ -23,6 +23,8 @@ actor PlaybackManager {
         if let localPath = await DownloadManager.shared.localURL(for: videoId) {
             let song = await MainActor.run { NowPlaying.shared.queueSongs.first { $0.videoId == videoId } }
             let artists = song?.artists ?? []
+            let format = try? await DatabaseService.shared.fetchOne(FormatEntity.self, key: videoId)
+            let loudnessDb = format?.loudnessDb
             await PlayerController.shared.play(
                 url: localPath.absoluteString,
                 title: song?.title,
@@ -30,6 +32,7 @@ actor PlaybackManager {
                 videoId: videoId,
                 duration: song.map { TimeInterval($0.duration) },
                 artists: artists,
+                loudnessDb: loudnessDb,
                 thumbnailUrl: song?.thumbnailUrl
             )
             await MainActor.run {
@@ -37,9 +40,9 @@ actor PlaybackManager {
             }
             return PlaybackResult(
                 streamUrl: localPath.absoluteString,
-                itag: 0,
-                mimeType: "audio/mp4",
-                bitrate: 0,
+                itag: format?.itag ?? 0,
+                mimeType: format?.mimeType ?? (localPath.pathExtension.lowercased() == "m4a" ? "audio/mp4" : "audio/webm"),
+                bitrate: format?.bitrate ?? 0,
                 audioQuality: "local",
                 videoId: videoId,
                 title: song?.title,
@@ -50,7 +53,7 @@ actor PlaybackManager {
                 musicVideoType: nil,
                 hasVideoContent: false,
                 muxedStreamUrl: nil,
-                loudnessDb: nil
+                loudnessDb: loudnessDb
             )
         }
 
@@ -87,10 +90,14 @@ actor PlaybackManager {
     /// Runs the client fallback chain for playback. Only called once per
     /// videoId by `resolveAndPlay`, which owns the in-flight dedup entry.
     private func resolveAndPlayFromNetwork(videoId: String) async throws -> PlaybackResult {
-        var request = StreamResolveRequest.playback(videoId: videoId)
-        request.options.audioQuality = SettingsStore.shared.audioQuality
-        let result = try await StreamFallback.resolveFirstValid(
-            request,
+        let chain = await preferredChain(forDownload: false)
+        let result = try await AudiaStreamResolver.resolveFirstValid(
+            videoId: videoId,
+            chain: chain,
+            audioQuality: SettingsStore.shared.audioQuality,
+            downloadQuality: SettingsStore.shared.downloadQuality,
+            forDownload: false,
+            useCache: true,
             using: InnerTubeClient.audiaShared,
             providers: .audiaLive
         )
@@ -145,10 +152,11 @@ actor PlaybackManager {
     /// (audio+video) stream; when the video offers none, falls back to an EDL
     /// that combines a DASH video-only stream with a separate audio stream.
     func resolveVideoStream(videoId: String) async throws -> String {
-        var request = StreamResolveRequest(videoId: videoId)
-        request.options.audioQuality = SettingsStore.shared.audioQuality
-        switch try await StreamFallback.resolveVideo(
-            request,
+        let chain = await preferredChain(forDownload: false)
+        switch try await AudiaStreamResolver.resolveVideo(
+            videoId: videoId,
+            chain: chain,
+            audioQuality: SettingsStore.shared.audioQuality,
             using: InnerTubeClient.audiaShared,
             providers: .audiaLive
         ) {
@@ -175,9 +183,11 @@ actor PlaybackManager {
     }
 
     func resolveVideoOnlyURL(videoId: String) async throws -> String {
-        let request = StreamResolveRequest(videoId: videoId)
-        switch try await StreamFallback.resolveVideo(
-            request,
+        let chain = await preferredChain(forDownload: false)
+        switch try await AudiaStreamResolver.resolveVideo(
+            videoId: videoId,
+            chain: chain,
+            audioQuality: SettingsStore.shared.audioQuality,
             using: InnerTubeClient.audiaShared,
             providers: .audiaLive
         ) {
@@ -212,14 +222,33 @@ actor PlaybackManager {
     }
 
     private func resolveFromNetwork(videoId: String, preferredFormat: Format?, forDownload: Bool) async throws -> PlaybackResult {
-        var request = forDownload ? StreamResolveRequest.download(videoId: videoId) : .playback(videoId: videoId)
-        request.options.preferredFormat = preferredFormat
-        request.options.audioQuality = SettingsStore.shared.audioQuality
-        request.options.downloadQuality = SettingsStore.shared.downloadQuality
-        return try await StreamFallback.resolveFirstValid(
-            request,
+        let chain = await preferredChain(forDownload: forDownload)
+        return try await AudiaStreamResolver.resolveFirstValid(
+            videoId: videoId,
+            chain: chain,
+            audioQuality: SettingsStore.shared.audioQuality,
+            downloadQuality: SettingsStore.shared.downloadQuality,
+            preferredFormat: preferredFormat,
+            forDownload: forDownload,
+            useCache: !forDownload,
             using: InnerTubeClient.audiaShared,
             providers: .audiaLive
         )
+    }
+
+    /// Prioritizes authenticated clients when signed in so YouTube Music Premium
+    /// accounts receive 256 kbps `AUDIO_QUALITY_HIGH` streams before guest fallbacks.
+    private func preferredChain(forDownload: Bool) async -> [FallbackClient] {
+        let base = forDownload ? ClientFallbackChain.forDownload : ClientFallbackChain.preferred
+        let auth = await InnerTubeClient.audiaShared.currentAuth()
+        guard auth.sapisid != nil, !auth.cookies.isEmpty else {
+            return base
+        }
+        let authedFirst: [FallbackClient] = [
+            FallbackClient(client: .webRemix, skipValidation: true),
+            FallbackClient(client: .tvHtml5, skipValidation: false)
+        ]
+        let authedClients = Set(authedFirst.map(\.client))
+        return authedFirst + base.filter { !authedClients.contains($0.client) }
     }
 }

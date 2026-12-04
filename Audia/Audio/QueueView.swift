@@ -2,6 +2,8 @@
 //  QueueView.swift
 //  Audia
 //
+//  Apple Music-inspired Playing Next queue layout.
+//
 
 import SwiftUI
 
@@ -19,9 +21,14 @@ struct QueueView<ProgressSlider: View>: View {
     @ViewBuilder var progressSlider: () -> ProgressSlider
     var isVideoMode: Bool = false
 
+    @State private var playlistSheetSong: SongItem?
+
     var body: some View {
         queueContent
             .simultaneousGesture(backSwipeGesture)
+            .sheet(item: $playlistSheetSong) { song in
+                AddSongToPlaylistSheet(song: song)
+            }
     }
 
     private var backSwipeGesture: some Gesture {
@@ -44,62 +51,65 @@ struct QueueView<ProgressSlider: View>: View {
 
     private var queueContent: some View {
         VStack(spacing: 0) {
-            if !isVideoMode {
-                navigationBar
+            VStack(spacing: 16) {
+                if !isVideoMode {
+                    nowPlayingTopHeader
+                }
+
+                playingNextHeader
             }
-
-            ScrollViewReader { proxy in
-                List {
-                    // 1. Previously Played (if any)
-                    if !playedSongs.isEmpty {
-                        historyHeader
-                            .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 4, trailing: 20))
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-
-                        ForEach(Array(playedSongs.enumerated()), id: \.element.videoId) { index, song in
-                            playedRow(song: song, index: index)
+            .padding(.horizontal, 20)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 16)
+                    .onEnded { value in
+                        guard value.translation.height > 50,
+                              value.translation.height > abs(value.translation.width) else { return }
+                        Haptics.soft()
+                        withAnimation(.easeInOut(duration: 0.24)) {
+                            if isVideoMode {
+                                np.isVideoMode = false
+                            }
+                            showQueue = false
                         }
                     }
+            )
 
-                    // 2. Currently Playing
-                    if currentSongItem != nil {
-                        nowPlayingHeader
-                            .listRowInsets(EdgeInsets(top: playedSongs.isEmpty ? 6 : 14, leading: 20, bottom: 4, trailing: 20))
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-
-                        nowPlayingCard
-                            .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 6, trailing: 16))
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
+            List {
+                if upcomingSongs.isEmpty {
+                    emptyUpcomingView
+                } else {
+                    ForEach(Array(upcomingSongs.enumerated()), id: \.offset) { localIndex, song in
+                        upcomingRow(song: song, localIndex: localIndex)
                     }
-
-                    // 3. Up Next
-                    upNextHeader
-                        .listRowInsets(EdgeInsets(top: 12, leading: 20, bottom: 4, trailing: 20))
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-
-                    if upcomingSongs.isEmpty {
-                        emptyUpcomingView
-                    } else {
-                        ForEach(Array(upcomingSongs.enumerated()), id: \.element.videoId) { localIndex, song in
-                            upcomingRow(song: song, localIndex: localIndex)
-                        }
-                        .onMove(perform: moveUpcomingSongs)
-                    }
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .scrollIndicators(.hidden)
-                .layoutPriority(1)
-                .onAppear {
-                    if let song = currentSongItem {
-                        proxy.scrollTo(song.videoId, anchor: .center)
-                    }
+                    .onMove(perform: moveUpcomingSongs)
                 }
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .scrollIndicators(.hidden)
+            .layoutPriority(1)
+            .mask(
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [.clear, .black],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 14)
+
+                    Color.black
+
+                    LinearGradient(
+                        colors: [.black, .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 28)
+                }
+            )
 
             if isVideoMode {
                 PlayerTransportAirPlayFooter(
@@ -111,83 +121,18 @@ struct QueueView<ProgressSlider: View>: View {
                     onNext: { np.playNext() }
                 )
             } else {
-                VStack(spacing: 12) {
+                VStack(spacing: 10) {
                     progressSlider()
-                        .padding(.top, 8)
+                        .padding(.top, 4)
 
-                    PlaybackControlsRow(
-                        isPlaying: np.isPlaying,
-                        hasPrevious: np.hasPrevious,
-                        hasNext: np.hasNext,
-                        playbackMode: np.playbackMode,
-                        onPrevious: { np.playPrevious() },
-                        onPlayPause: { player.togglePlayPause() },
-                        onNext: { np.playNext() },
-                        onCyclePlaybackMode: { np.cyclePlaybackMode() }
-                    )
-                    .animation(.spring(response: 0.3, dampingFraction: 0.7), value: np.isPlaying)
+                    queueTransportFooter
                 }
                 .padding(.bottom, 16)
             }
         }
     }
 
-    // MARK: - Navigation Bar
-
-    private var navigationBar: some View {
-        HStack {
-            Button {
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-                    showQueue = false
-                }
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.satoshi(size: 15, weight: .bold))
-                    .foregroundStyle(AudiaTheme.textPrimary)
-                    .frame(width: 40, height: 40)
-                    .contentShape(Circle())
-                    .audiaGlassCircle(isActive: false)
-            }
-
-            Spacer()
-
-            VStack(spacing: 2) {
-                Text("Queue")
-                    .font(.satoshi(size: 18, weight: .bold))
-                    .foregroundStyle(AudiaTheme.textPrimary)
-                if !np.queueSongs.isEmpty {
-                    Text("\(np.queueSongs.count) \(np.queueSongs.count == 1 ? "track" : "tracks")")
-                        .font(.satoshi(size: 13.5, weight: .medium))
-                        .foregroundStyle(Color.primary.opacity(0.6))
-                }
-            }
-
-            Spacer()
-
-            if upcomingSongsCount > 0 {
-                Button {
-                    withAnimation(.spring(response: 0.3)) {
-                        clearUpcomingQueue()
-                    }
-                } label: {
-                    Text("Clear")
-                        .font(.satoshi(size: 13.5, weight: .semibold))
-                        .foregroundStyle(AudiaTheme.textPrimary)
-                        .padding(.horizontal, 14)
-                        .frame(height: 40)
-                        .contentShape(Capsule())
-                        .audiaGlassCapsule()
-                }
-            } else {
-                Color.clear.frame(width: 64, height: 40)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
-    }
-
-    // MARK: - Now Playing Card
+    // MARK: - Now Playing Top Header
 
     private var currentSongItem: SongItem? {
         if np.queueSongs.indices.contains(np.queueIndex) {
@@ -196,90 +141,208 @@ struct QueueView<ProgressSlider: View>: View {
         return nil
     }
 
-    private var nowPlayingHeader: some View {
-        HStack {
-            Text("Now Playing")
-                .font(.satoshi(size: 13, weight: .bold))
-                .foregroundStyle(Color.primary.opacity(0.6))
-                .textCase(.uppercase)
-                .tracking(0.6)
-
-            Spacer()
-        }
-    }
-
-    private var nowPlayingCard: some View {
-        Group {
-            if let song = currentSongItem {
-                HStack(spacing: 12) {
-                    if let uiImage = np.thumbnailUIImage {
-                        Image(uiImage: uiImage.centerCroppedSquare())
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 48, height: 48)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    } else {
-                        AsyncImageView(url: song.thumbnailUrl)
-                            .frame(width: 48, height: 48)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    }
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(song.title)
-                            .font(.satoshi(size: 15, weight: .semibold))
-                            .foregroundStyle(AudiaTheme.textPrimary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-
-                        let artistStr = song.artists.map(\.name).joined(separator: ", ")
-                        if !artistStr.isEmpty {
-                            Text(artistStr)
-                                .font(.satoshi(size: 13))
-                                .foregroundStyle(Color.primary.opacity(0.72))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                    }
-
-                    Spacer()
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .audiaGlassCard(cornerRadius: 16)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
+    @ViewBuilder
+    private var nowPlayingTopHeader: some View {
+        if let song = currentSongItem {
+            HStack(spacing: 12) {
+                Button {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.88)) {
                         showQueue = false
                     }
+                } label: {
+                    HStack(spacing: 12) {
+                        if let uiImage = np.thumbnailUIImage {
+                            Image(uiImage: uiImage.centerCroppedSquare())
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 48, height: 48)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        } else {
+                            AsyncImageView(url: song.thumbnailUrl)
+                                .frame(width: 48, height: 48)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(song.title)
+                                .font(.satoshi(size: 16, weight: .bold))
+                                .foregroundStyle(AudiaTheme.textPrimary)
+                                .lineLimit(1)
+
+                            let artistStr = song.artists.map(\.name).joined(separator: ", ")
+                            if !artistStr.isEmpty {
+                                Text(artistStr)
+                                    .font(.satoshi(size: 14, weight: .medium))
+                                    .foregroundStyle(Color.primary.opacity(0.68))
+                                    .lineLimit(1)
+                            }
+                        }
+
+                        Spacer(minLength: 4)
+                    }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+
+                let liked = likeStore.isLiked(videoId: song.videoId)
+                Button {
+                    Haptics.light()
+                    Task { await likeStore.toggle(song: song) }
+                } label: {
+                    Image(systemName: liked ? "heart.fill" : "heart")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(liked ? Color.red : AudiaTheme.textPrimary)
+                        .frame(width: 38, height: 38)
+                        .contentShape(Circle())
+                        .audiaGlassCircle(isActive: false)
+                }
+                .buttonStyle(BouncyScaleButtonStyle(scale: 0.9))
+                .accessibilityLabel(liked ? "Unlike" : "Like")
+
+                Button {
+                    Haptics.light()
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                        showQueue = false
+                    }
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(AudiaTheme.textPrimary)
+                        .frame(width: 38, height: 38)
+                        .contentShape(Circle())
+                        .audiaGlassCircle(isActive: false)
+                }
+                .buttonStyle(BouncyScaleButtonStyle(scale: 0.9))
+                .accessibilityLabel("Minimize queue")
             }
         }
     }
 
-    // MARK: - Up Next Header
+    // MARK: - Playing Next Header
 
     private var upcomingSongsCount: Int {
         guard np.queueSongs.indices.contains(np.queueIndex) else { return 0 }
         return max(0, np.queueSongs.count - np.queueIndex - 1)
     }
 
-    private var upNextHeader: some View {
-        HStack {
-            HStack(spacing: 6) {
-                Text("Up Next")
-                    .font(.satoshi(size: 13, weight: .bold))
-                    .foregroundStyle(Color.primary.opacity(0.6))
-                    .textCase(.uppercase)
-                    .tracking(0.6)
+    private var isRepeatActive: Bool {
+        np.playbackMode == .repeatAll || np.playbackMode == .repeatOne
+    }
 
-                if upcomingSongsCount > 0 {
-                    Text("(\(upcomingSongsCount))")
-                        .font(.satoshi(size: 13, weight: .semibold))
-                        .foregroundStyle(Color.primary.opacity(0.6))
-                }
+    private var repeatIconName: String {
+        np.playbackMode == .repeatOne ? "repeat.1" : "repeat"
+    }
+
+    private var playingNextHeader: some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Playing Next")
+                    .font(.satoshi(size: 17, weight: .bold))
+                    .foregroundStyle(AudiaTheme.textPrimary)
+
+                Text(upcomingSongsCount > 0 ? "\(upcomingSongsCount) \(upcomingSongsCount == 1 ? "song" : "songs")" : "No upcoming songs")
+                    .font(.satoshi(size: 13, weight: .medium))
+                    .foregroundStyle(Color.primary.opacity(0.60))
             }
 
             Spacer()
+
+            HStack(spacing: 8) {
+                Button {
+                    Haptics.selection()
+                    isShuffleOn.toggle()
+                } label: {
+                    modeToggleLabel(systemName: "shuffle", isActive: isShuffleOn)
+                }
+                .buttonStyle(BouncyScaleButtonStyle(scale: 0.9))
+                .accessibilityLabel("Shuffle")
+
+                Button {
+                    Haptics.selection()
+                    np.cyclePlaybackMode()
+                } label: {
+                    modeToggleLabel(systemName: repeatIconName, isActive: isRepeatActive)
+                }
+                .buttonStyle(BouncyScaleButtonStyle(scale: 0.9))
+                .accessibilityLabel("Repeat")
+
+                if upcomingSongsCount > 0 {
+                    Button {
+                        Haptics.soft()
+                        withAnimation(.spring(response: 0.3)) {
+                            clearUpcomingQueue()
+                        }
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Color.primary.opacity(0.72))
+                            .frame(width: 34, height: 30)
+                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(BouncyScaleButtonStyle(scale: 0.9))
+                    .accessibilityLabel("Clear upcoming queue")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func modeToggleLabel(systemName: String, isActive: Bool) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(isActive ? Color.black : AudiaTheme.textPrimary.opacity(0.85))
+            .frame(width: 36, height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isActive ? Color.white.opacity(0.92) : Color.clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    // MARK: - Transport Footer
+
+    private var queueTransportFooter: some View {
+        HStack(spacing: 48) {
+            Button {
+                Haptics.light()
+                np.playPrevious()
+            } label: {
+                Image(systemName: "backward.fill")
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(np.hasPrevious ? AudiaTheme.textPrimary : AudiaTheme.textPrimary.opacity(0.32))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+            }
+            .disabled(!np.hasPrevious)
+            .buttonStyle(BouncyScaleButtonStyle(scale: 0.88))
+            .accessibilityLabel("Previous")
+
+            Button {
+                Haptics.light()
+                player.togglePlayPause()
+            } label: {
+                Image(systemName: np.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 32, weight: .bold))
+                    .foregroundStyle(AudiaTheme.textPrimary)
+                    .frame(width: 52, height: 48)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(BouncyScaleButtonStyle(scale: 0.88))
+            .accessibilityLabel(np.isPlaying ? "Pause" : "Play")
+
+            Button {
+                Haptics.light()
+                np.playNext()
+            } label: {
+                Image(systemName: "forward.fill")
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(np.hasNext ? AudiaTheme.textPrimary : AudiaTheme.textPrimary.opacity(0.32))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+            }
+            .disabled(!np.hasNext)
+            .buttonStyle(BouncyScaleButtonStyle(scale: 0.88))
+            .accessibilityLabel("Next")
         }
     }
 
@@ -290,34 +353,12 @@ struct QueueView<ProgressSlider: View>: View {
         return Array(np.queueSongs[(np.queueIndex + 1)...])
     }
 
-    private var playedSongs: [SongItem] {
-        guard np.queueIndex > 0, !np.queueSongs.isEmpty else { return [] }
-        let end = min(np.queueIndex, np.queueSongs.count)
-        return Array(np.queueSongs[0..<end])
-    }
-
-    private var historyHeader: some View {
-        HStack {
-            Text("Previously Played")
-                .font(.satoshi(size: 13, weight: .bold))
-                .foregroundStyle(Color.primary.opacity(0.6))
-                .textCase(.uppercase)
-                .tracking(0.6)
-
-            Spacer()
-        }
-    }
-
     private func upcomingRow(song: SongItem, localIndex: Int) -> some View {
         let actualIndex = np.queueIndex + 1 + localIndex
         return Button {
             playSong(at: actualIndex)
         } label: {
-            QueueSongRow(
-                song: song,
-                isCurrent: false,
-                isPlayed: false
-            )
+            QueueSongRow(song: song)
         }
         .buttonStyle(.plain)
         .listRowInsets(EdgeInsets())
@@ -334,31 +375,6 @@ struct QueueView<ProgressSlider: View>: View {
         }
     }
 
-    private func playedRow(song: SongItem, index: Int) -> some View {
-        Button {
-            playSong(at: index)
-        } label: {
-            QueueSongRow(
-                song: song,
-                isCurrent: false,
-                isPlayed: true
-            )
-        }
-        .buttonStyle(.plain)
-        .listRowInsets(EdgeInsets())
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button(role: .destructive) {
-                withAnimation(.spring(response: 0.3)) {
-                    removeSong(at: index)
-                }
-            } label: {
-                Label("Remove", systemImage: "trash")
-            }
-        }
-    }
-
     private var emptyUpcomingView: some View {
         VStack(spacing: 8) {
             Image(systemName: "music.note.list")
@@ -368,7 +384,7 @@ struct QueueView<ProgressSlider: View>: View {
             Text("No upcoming tracks")
                 .font(.satoshi(size: 16, weight: .semibold))
                 .foregroundStyle(AudiaTheme.textMuted)
-            Text("Queue is empty. Songs you add will appear here.")
+            Text("Songs you add will appear here.")
                 .font(.satoshi(size: 14))
                 .foregroundStyle(AudiaTheme.textMuted.opacity(0.7))
         }
@@ -388,7 +404,6 @@ struct QueueView<ProgressSlider: View>: View {
     }
 
     private func clearUpcomingQueue() {
-        Haptics.soft()
         guard np.queueSongs.indices.contains(np.queueIndex) else { return }
         np.queueSongs = Array(np.queueSongs[0...np.queueIndex])
         np.persistQueueState()
@@ -444,12 +459,12 @@ struct QueueSongRow: View {
         HStack(spacing: 12) {
             AsyncImageView(url: song.thumbnailUrl)
                 .frame(width: 44, height: 44)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .opacity(isPlayed ? 0.45 : 1)
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(song.title)
-                    .font(.satoshi(size: 16, weight: isCurrent ? .semibold : .medium))
+                    .font(.satoshi(size: 16, weight: .semibold))
                     .foregroundStyle(titleColor)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -458,7 +473,7 @@ struct QueueSongRow: View {
                 if !artistStr.isEmpty {
                     Text(artistStr)
                         .font(.satoshi(size: 14))
-                        .foregroundStyle(Color.primary.opacity(isPlayed ? 0.42 : 0.72))
+                        .foregroundStyle(Color.primary.opacity(isPlayed ? 0.42 : 0.68))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -467,14 +482,13 @@ struct QueueSongRow: View {
             Spacer()
 
             Image(systemName: "line.3.horizontal")
-                .font(.satoshi(size: 15, weight: .regular))
+                .font(.satoshi(size: 16, weight: .regular))
                 .foregroundStyle(Color.primary.opacity(0.35))
                 .padding(.leading, 6)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 7)
         .contentShape(Rectangle())
-        .animation(.easeInOut(duration: 0.2), value: isCurrent)
     }
 
     private var titleColor: Color {

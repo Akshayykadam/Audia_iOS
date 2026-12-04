@@ -56,6 +56,27 @@ actor EpisodePlaybackStore {
         return positions[videoId]
     }
 
+    func positions(for videoIds: [String]) -> [String: EpisodePosition] {
+        ensureLoaded()
+        var result: [String: EpisodePosition] = [:]
+        result.reserveCapacity(videoIds.count)
+        for id in videoIds {
+            if let pos = positions[id] {
+                result[id] = pos
+            }
+        }
+        return result
+    }
+
+    func inProgressPositions(limit: Int = 12) -> [(videoId: String, position: EpisodePosition)] {
+        ensureLoaded()
+        return positions
+            .filter { !$0.value.isFinished && $0.value.position >= 1 }
+            .sorted { $0.value.updatedAt > $1.value.updatedAt }
+            .prefix(limit)
+            .map { (videoId: $0.key, position: $0.value) }
+    }
+
     /// Saves position throttled by the caller (NowPlaying ticks 4x/sec —
     /// only persist every ~5s or on pause/seek).
     func savePosition(videoId: String, position: Double, duration: Double) {

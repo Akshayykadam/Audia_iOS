@@ -25,6 +25,15 @@
       ],
       "versions": [
         {
+          "version": "0.0.4",
+          "buildVersion": "4",
+          "date": "2026-12-03T13:30:00Z",
+          "localizedDescription": "Dedicated PurePodcast tab with standalone podcast player and Apple Podcasts icon, iOS 26 Liquid Glass Queue sheet and immersive show pages, podcast isolation from Music Home/History/Liked/Top, Spotify-clarity audio & EQ DSP tuning, and smooth 120fps scroll performance.\n\n[Discord](https://discord.gg/QrMwZAfU97)",
+          "downloadURL": "https://github.com/Akshayykadam/Audia_iOS/releases/download/v0.0.4/Audia.ipa",
+          "size": 32763132,
+          "minOSVersion": "26.2"
+        },
+        {
           "version": "0.0.3",
           "buildVersion": "3",
           "date": "2026-11-27T00:00:00Z",

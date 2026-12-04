@@ -140,7 +140,6 @@ struct ShimmerLoadingView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Color.clear.frame(height: 62)
-                chipsRow
                 ForEach(sections.indices, id: \.self) { index in
                     switch sections[index] {
                     case .list: listSection
@@ -180,9 +179,5 @@ struct ShimmerLoadingView: View {
             }
             .padding(.horizontal, DesignTokens.screenHPadding)
         }
-    }
-
-    private var chipsRow: some View {
-        ShimmerChips()
     }
 }

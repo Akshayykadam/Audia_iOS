@@ -29,23 +29,12 @@ struct HomeScreenView: View {
                         .transition(.opacity)
                 }
 
-                VStack(spacing: 0) {
-                    let hasChips = !viewModel.isLoading && viewModel.error == nil && (viewModel.homePage?.chips.isEmpty == false)
-                    TabHeaderView(
-                        title: "Home",
-                        scrimHeight: hasChips ? 185 : 135,
-                        showListenTogether: true,
-                        onAccount: { router.homePath.append(DetailRoute.settings) }
-                    )
-
-                    if hasChips, let chips = viewModel.homePage?.chips {
-                        ChipsRowView(
-                            chips: chips,
-                            selectedChip: viewModel.selectedChip,
-                            onChipTap: { viewModel.toggleChip($0) }
-                        )
-                    }
-                }
+                TabHeaderView(
+                    title: "Home",
+                    scrimHeight: 135,
+                    showListenTogether: true,
+                    onAccount: { router.homePath.append(DetailRoute.settings) }
+                )
             }
             .animation(.easeOut(duration: 0.28), value: viewModel.isLoading)
             .animation(.spring(response: 0.42, dampingFraction: 0.86), value: viewModel.selectedChip?.title)
@@ -61,6 +50,7 @@ struct HomeScreenView: View {
             }
             .task {
                 viewModel.loadHomeData()
+                SearchViewModel.prefetchIdleContent()
                 await reloadSpeedDial()
                 // Trigger library sync in background
                 Task {
@@ -81,10 +71,9 @@ struct HomeScreenView: View {
     }
 
     private var homescreenContent: some View {
-        let hasChips = (viewModel.homePage?.chips.isEmpty == false)
-        return ScrollView {
+        ScrollView {
             LazyVStack(spacing: 0) {
-                Color.clear.frame(height: hasChips ? 110 : 62)
+                Color.clear.frame(height: 62)
 
                 ForEach(viewModel.homeSections) { section in
                     sectionView(for: section)
@@ -228,7 +217,7 @@ struct HomeScreenView: View {
     private func mixedSection(_ section: HomeSection) -> some View {
         let queue = section.items.compactMap { if case .song(let s) = $0 { return s } else { return nil } }
         return HorizontalSection(title: section.displayTitle, vSpacing: 8, contentVerticalPadding: 0) {
-            HStack(spacing: 12) {
+            LazyHStack(spacing: 12) {
                 ForEach(section.items.indices, id: \.self) { i in
                     let item = section.items[i]
                     if case .song(let s) = item, !queue.isEmpty {
@@ -244,7 +233,15 @@ struct HomeScreenView: View {
     // MARK: - Quick Picks (pinned)
 
     private func reloadSpeedDial() async {
-        speedDialEntries = (try? await DatabaseService.shared.fetchSpeedDial()) ?? []
+        let entries = (try? await DatabaseService.shared.fetchSpeedDial()) ?? []
+        let filter = await DatabaseService.shared.fetchPodcastFilterSnapshot()
+        speedDialEntries = entries.filter { entry in
+            !filter.isPodcastEpisode(
+                videoId: entry.videoId,
+                artistNames: [entry.artist],
+                albumName: entry.album
+            )
+        }
     }
 
     private func handleSongTap(_ song: SongItem, in queue: [SongItem]) {

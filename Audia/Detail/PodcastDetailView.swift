@@ -3,9 +3,16 @@
 //  Audia
 //
 
+import Nuke
 import SwiftUI
 
 // MARK: - View Model
+
+@MainActor
+@Observable
+final class PodcastScrollBarState {
+    var progress: CGFloat = 0
+}
 
 @MainActor
 @Observable
@@ -15,6 +22,7 @@ final class PodcastDetailViewModel {
     var isLoading = true
     var error: Error?
     var isSubscribed = false
+    var episodePositions: [String: EpisodePosition] = [:]
 
     private let innerTube = InnerTubeClient.audiaShared
 
@@ -30,19 +38,42 @@ final class PodcastDetailViewModel {
             let json = try await innerTube.browse(browseId: browseId)
             let parsed = Self.parsePodcastDetail(from: json, browseId: browseId)
             Log.podcastDetail.debug("title=\(parsed.title) author=\(parsed.author ?? "nil") episodes=\(parsed.episodes.count)")
+            PodcastChannelArtworkStore.shared.register(
+                browseId: browseId,
+                title: parsed.title,
+                thumbnailUrl: parsed.thumbnailUrl
+            )
             podcast = parsed
+            let ids = parsed.episodes.map(\.videoId)
+            episodePositions = await EpisodePlaybackStore.shared.positions(for: ids)
             isLoading = false
+            if let thumb = parsed.thumbnailUrl, let url = URL(string: thumb) {
+                Task { await ImagePreloader.shared.preload([url]) }
+            }
             await refreshSubscribedState()
             // Seed from the remote subscribed state when nothing is stored locally yet.
             if parsed.isSubscribed {
                 let local: PodcastEntity? = try? await DatabaseService.shared.fetchOne(PodcastEntity.self, key: browseId)
                 if local?.subscribedAt == nil {
                     isSubscribed = true
+                    let entity = PodcastEntity(
+                        id: browseId,
+                        name: parsed.title,
+                        thumbnailUrl: parsed.thumbnailUrl ?? local?.thumbnailUrl,
+                        subscribedAt: Date()
+                    )
+                    try? await DatabaseService.shared.save(entity)
+                    NotificationCenter.default.post(name: .libraryPlaylistsUpdated, object: nil)
                 }
             }
 
+            let channelStampedEpisodes = parsed.episodes.map { ep -> EpisodeItem in
+                var copy = ep
+                copy.thumbnailUrl = parsed.thumbnailUrl
+                return copy
+            }
             let fresh = await EpisodePlaybackStore.shared.syncKnownEpisodes(
-                parsed.episodes, podcastId: browseId, podcastName: parsed.title
+                channelStampedEpisodes, podcastId: browseId, podcastName: parsed.title
             )
             if SettingsStore.shared.autoDownloadNewEpisodes, !fresh.isEmpty {
                 for episode in fresh.prefix(10) {
@@ -53,6 +84,11 @@ final class PodcastDetailViewModel {
             self.error = error
             isLoading = false
         }
+    }
+
+    func refreshEpisodePositions() async {
+        guard let ids = podcast?.episodes.map(\.videoId), !ids.isEmpty else { return }
+        episodePositions = await EpisodePlaybackStore.shared.positions(for: ids)
     }
 
     func refreshSubscribedState() async {
@@ -75,9 +111,18 @@ final class PodcastDetailViewModel {
                 )
             }
         } catch {
-            Log.podcastDetail.error("Toggle subscribe failed: \(error)")
+            Log.podcastDetail.error("Remote toggle subscribe failed (falling back to local DB): \(error)")
+            let existing: PodcastEntity? = try? await DatabaseService.shared.fetchOne(PodcastEntity.self, key: browseId)
+            let updated = PodcastEntity(
+                id: browseId,
+                name: podcast.title,
+                thumbnailUrl: podcast.thumbnailUrl ?? existing?.thumbnailUrl,
+                subscribedAt: currentlySubscribed ? nil : Date()
+            )
+            try? await DatabaseService.shared.save(updated)
         }
         await refreshSubscribedState()
+        NotificationCenter.default.post(name: .libraryPlaylistsUpdated, object: nil)
     }
 }
 
@@ -415,8 +460,22 @@ struct PodcastDetailView: View {
     @State private var viewModel: PodcastDetailViewModel
     @State private var pendingRoute: DetailRoute?
     @State private var showMoreSheet = false
+    @State private var scrollBarState = PodcastScrollBarState()
+    @State private var heroAmbientImage: UIImage?
 
+    @ObservedObject private var downloadManager = DownloadManager.shared
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(SettingsStore.self) private var settings
+
+    private static let barFadeStart: CGFloat = 200
+    private static let barFadeDistance: CGFloat = 60
+    private static let iPadBannerHeight: CGFloat = 400
+
+    private var effectiveAccent: Color {
+        settings.accentName == AccentPreset.all.first?.name ? AudiaTheme.primary : settings.accentColor
+    }
 
     init(browseId: String) {
         self.browseId = browseId
@@ -424,24 +483,57 @@ struct PodcastDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
-            DetailStateContainer(
-                isLoading: viewModel.isLoading,
-                error: viewModel.error,
-                data: viewModel.podcast,
-                noun: "podcast",
-                emptyIcon: "antenna.radiowaves.left.and.right"
-            ) { podcast in
-                podcastContent(for: podcast)
+        ZStack(alignment: .top) {
+            ScrollView {
+                DetailStateContainer(
+                    isLoading: viewModel.isLoading,
+                    error: viewModel.error,
+                    data: viewModel.podcast,
+                    noun: "podcast",
+                    emptyIcon: "antenna.radiowaves.left.and.right"
+                ) { podcast in
+                    podcastContent(for: podcast)
+                }
             }
+            .scrollDisabled(viewModel.isLoading || viewModel.error != nil || viewModel.podcast == nil)
+            .miniPlayerTracksScroll()
+            .onScrollGeometryChange(
+                for: CGFloat.self,
+                of: {
+                    let raw = min(max(($0.contentOffset.y - Self.barFadeStart) / Self.barFadeDistance, 0), 1)
+                    return (raw * 24).rounded() / 24
+                },
+                action: { _, newProgress in
+                    if scrollBarState.progress != newProgress {
+                        scrollBarState.progress = newProgress
+                    }
+                }
+            )
+            .ignoresSafeArea(edges: .top)
+            .toolbar(.hidden, for: .navigationBar)
+
+            PodcastShowTopBar(
+                title: viewModel.podcast?.title,
+                hasOptions: viewModel.podcast != nil,
+                scrollState: scrollBarState,
+                onBack: { dismiss() },
+                onMore: { showMoreSheet = true }
+            )
         }
-        .scrollDisabled(viewModel.isLoading || viewModel.error != nil || viewModel.podcast == nil)
-        .miniPlayerTracksScroll()
-        .navigationTitle(viewModel.podcast?.title ?? "")
-        .navigationBarTitleDisplayMode(.inline)
+        .audiaScreenBackground()
         .task {
-            guard viewModel.isLoading else { return }
-            await viewModel.load()
+            if viewModel.isLoading {
+                await viewModel.load()
+            } else {
+                await viewModel.refreshEpisodePositions()
+            }
+            await loadHeroAmbientImage()
+        }
+        .onChange(of: viewModel.podcast?.thumbnailUrl) { _, _ in
+            Task { await loadHeroAmbientImage() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .podcastPlaybackUpdated)) { _ in
+            Task { await viewModel.refreshEpisodePositions() }
         }
         .sheet(isPresented: $showMoreSheet) {
             if let podcast = viewModel.podcast {
@@ -459,8 +551,79 @@ struct PodcastDetailView: View {
     @ViewBuilder
     private func podcastContent(for podcast: PodcastDetailInfo) -> some View {
         LazyVStack(spacing: 0) {
-            header(for: podcast)
-                .padding(.bottom, 8)
+            heroHeader(for: podcast)
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 6) {
+                    if let author = podcast.author, !author.isEmpty {
+                        Text(author)
+                            .font(.satoshi(.subheadline, weight: .semibold))
+                            .foregroundStyle(AudiaTheme.textPrimary)
+                    }
+
+                    if !podcast.episodes.isEmpty {
+                        if let author = podcast.author, !author.isEmpty {
+                            Text("•")
+                                .font(.satoshi(.subheadline, weight: .medium))
+                                .foregroundStyle(AudiaTheme.textMuted)
+                        }
+                        Text("\(podcast.episodes.count) episode\(podcast.episodes.count != 1 ? "s" : "")")
+                            .font(.satoshi(.subheadline, weight: .medium))
+                            .foregroundStyle(AudiaTheme.textSecondary)
+                    }
+                }
+
+                if let desc = podcast.descriptionText?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !desc.isEmpty {
+                    Text(desc)
+                        .font(.satoshi(.subheadline))
+                        .foregroundStyle(AudiaTheme.textSecondary)
+                        .lineLimit(3)
+                }
+
+                GlassEffectContainer(spacing: 10) {
+                    HStack(spacing: 10) {
+                        if !podcast.episodes.isEmpty {
+                            Button {
+                                Haptics.playTrack()
+                                playAll(podcast)
+                            } label: {
+                                Label("Play Latest", systemImage: "play.fill")
+                                    .font(.satoshi(.subheadline, weight: .bold))
+                                    .foregroundStyle(AudiaTheme.onPrimary)
+                                    .padding(.horizontal, 18)
+                                    .frame(height: 42)
+                                    .background(effectiveAccent, in: Capsule())
+                            }
+                            .buttonStyle(BouncyScaleButtonStyle(scale: 0.95))
+                        }
+
+                        Button {
+                            Haptics.selection()
+                            Task { await viewModel.toggleSubscribe() }
+                        } label: {
+                            Label(
+                                viewModel.isSubscribed ? "Subscribed" : "Subscribe",
+                                systemImage: viewModel.isSubscribed ? "bookmark.fill" : "bookmark"
+                            )
+                            .font(.satoshi(.subheadline, weight: .semibold))
+                            .foregroundStyle(viewModel.isSubscribed ? effectiveAccent : AudiaTheme.textPrimary)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .contentShape(Capsule())
+                            .audiaGlassCapsule(isActive: viewModel.isSubscribed, isInteractive: true)
+                        }
+                        .buttonStyle(BouncyScaleButtonStyle(scale: 0.95))
+                        .accessibilityLabel(viewModel.isSubscribed ? "Unsubscribe from podcast" : "Subscribe to podcast")
+
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, horizontalSizeClass == .regular ? 32 : DesignTokens.screenHPadding)
+            .padding(.top, 4)
+            .padding(.bottom, 18)
 
             if podcast.episodes.isEmpty {
                 VStack(spacing: 8) {
@@ -477,118 +640,153 @@ struct PodcastDetailView: View {
     }
 
     @ViewBuilder
-    private func header(for podcast: PodcastDetailInfo) -> some View {
-        // YouTube Music-style podcast header: artwork on top, show details
-        // stacked underneath, then a Subscribe pill + playlist-style ⋮
-        // overflow button. No big play button — playback starts per-episode.
-        VStack(spacing: 10) {
-            HeroArtworkView(url: podcast.thumbnailUrl)
-
-            Text(podcast.title)
-                .font(.satoshi(.title2))
-                .fontWeight(.bold)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
-
-            if let author = podcast.author, !author.isEmpty {
-                Text(author)
-                    .font(.satoshi(.subheadline))
-                    .fontWeight(.medium)
-                    .foregroundColor(.secondary)
+    private func heroHeader(for podcast: PodcastDetailInfo) -> some View {
+        if horizontalSizeClass == .regular {
+            GeometryReader { proxy in
+                heroBanner(
+                    for: podcast,
+                    size: CGSize(width: proxy.size.width, height: Self.iPadBannerHeight)
+                )
             }
-
-            if !podcast.episodes.isEmpty {
-                Text("\(podcast.episodes.count) episode\(podcast.episodes.count != 1 ? "s" : "")")
-                    .font(.satoshi(.subheadline))
-                    .foregroundStyle(AudiaTheme.textSecondary)
+            .frame(height: Self.iPadBannerHeight)
+            .accessibilityElement(children: .contain)
+        } else {
+            GeometryReader { proxy in
+                heroBanner(for: podcast, size: proxy.size)
             }
-
-            if let desc = podcast.descriptionText, !desc.isEmpty {
-                ExpandableDescriptionText(text: desc, collapsedLimit: 160, alignment: .center)
-                    .padding(.horizontal, 32)
-                    .padding(.top, 2)
-            }
-
-            // Subscribe + overflow, matching the playlist header controls.
-            HStack(spacing: 16) {
-                Button(action: {
-                    Task { await viewModel.toggleSubscribe() }
-                }, label: {
-                    Label(
-                        viewModel.isSubscribed ? "Subscribed" : "Subscribe",
-                        systemImage: viewModel.isSubscribed ? "bookmark.fill" : "bookmark"
-                    )
-                    .font(.satoshi(.subheadline, weight: .semibold))
-                    .foregroundStyle(viewModel.isSubscribed ? Color.accentColor : Color.primary)
-                    .padding(.horizontal, 20)
-                    .frame(height: 44)
-                    .background(
-                        Capsule()
-                            .fill(Color(.secondarySystemGroupedBackground))
-                    )
-                })
-                .buttonStyle(.plain)
-                .accessibilityLabel(viewModel.isSubscribed ? "Unsubscribe from podcast" : "Subscribe to podcast")
-
-                Button(action: { showMoreSheet = true }, label: {
-                    Text("⋮")
-                        .font(.satoshi(.title3))
-                        .foregroundStyle(.primary)
-                        .frame(width: 48, height: 48)
-                        .background(Circle().fill(Color(.secondarySystemGroupedBackground)))
-                })
-                .buttonStyle(.plain)
-                .accessibilityLabel("More options")
-            }
-            .padding(.top, 4)
+            .aspectRatio(1, contentMode: .fit)
+            .accessibilityElement(children: .contain)
         }
-        .padding(.vertical, 16)
+    }
+
+    private func heroBanner(for podcast: PodcastDetailInfo, size: CGSize) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            Color.clear
+
+            Group {
+                if let heroAmbientImage {
+                    Image(uiImage: heroAmbientImage.centerCroppedSquare())
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    AsyncImageView(url: podcast.thumbnailUrl)
+                        .scaledToFill()
+                }
+            }
+            .frame(width: size.width, height: size.height)
+            .clipped()
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .white, location: 0.0),
+                        .init(color: .white, location: 0.62),
+                        .init(color: .white.opacity(0.35), location: 0.86),
+                        .init(color: .clear, location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .overlay(alignment: .top) {
+                LinearGradient(
+                    colors: [
+                        Color.black.opacity(colorScheme == .dark ? 0.35 : 0.16),
+                        Color.clear
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 96)
+                .allowsHitTesting(false)
+            }
+
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: .clear, location: 0.35),
+                    .init(color: AudiaTheme.background.opacity(0.35), location: 0.60),
+                    .init(color: AudiaTheme.background.opacity(0.85), location: 0.88),
+                    .init(color: AudiaTheme.background, location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(podcast.title)
+                    .font(.satoshi(size: 34, weight: .bold))
+                    .foregroundStyle(AudiaTheme.textPrimary)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.75)
+                    .shadow(color: AudiaTheme.background.opacity(0.45), radius: 6, y: 2)
+            }
+            .padding(.horizontal, horizontalSizeClass == .regular ? 32 : DesignTokens.screenHPadding)
+            .padding(.bottom, 16)
+        }
+    }
+
+    private func loadHeroAmbientImage() async {
+        guard let urlStr = viewModel.podcast?.thumbnailUrl,
+              let url = URL(string: urlStr) else {
+            return
+        }
+        if let img = try? await ImagePipeline.shared.image(for: url) {
+            heroAmbientImage = img
+        }
     }
 
     @ViewBuilder
     private func episodeList(for podcast: PodcastDetailInfo) -> some View {
-        ForEach(Array(podcast.episodes.enumerated()), id: \.element.id) { index, episode in
-            EpisodeRowView(
-                episode: episode,
-                onTap: { playEpisode(episode, in: podcast) },
-                onNavigate: { pendingRoute = $0 }
-            )
-
-            if index < podcast.episodes.count - 1 {
-                Divider()
-                    .padding(.leading, 100)
+        let downloads = downloadManager.downloads
+        let positions = viewModel.episodePositions
+        LazyVStack(spacing: 10) {
+            ForEach(podcast.episodes, id: \.id) { episode in
+                let saved = positions[episode.videoId]
+                EpisodeRowView(
+                    episode: episode,
+                    channelThumbnailUrl: podcast.thumbnailUrl,
+                    showBrowseId: podcast.browseId,
+                    showTitle: podcast.title,
+                    isDownloaded: downloads[episode.videoId] == .completed,
+                    savedProgress: (saved != nil && saved?.isFinished == false && (saved?.position ?? 0) >= 1) ? saved?.progress : nil,
+                    onTap: { playEpisode(episode, in: podcast) }
+                )
             }
         }
+        .padding(.horizontal, 16)
     }
 
     // MARK: - Actions
 
     private func playAll(_ podcast: PodcastDetailInfo) {
-        PlaybackQueue.play(podcast.episodes.map { $0.toSongItem() }, log: Log.podcastDetail, context: "playAll")
+        let items = podcast.episodes.map {
+            PodcastPlaybackEpisode(
+                episode: $0,
+                showTitle: podcast.author ?? podcast.title,
+                showBrowseId: podcast.browseId,
+                channelThumbnailUrl: podcast.thumbnailUrl
+            )
+        }
+        guard let first = items.first else { return }
+        PodcastPlayerController.shared.play(first, in: items)
     }
 
     private func playEpisode(_ episode: EpisodeItem, in podcast: PodcastDetailInfo) {
-        let songs = podcast.episodes.map { $0.toSongItem() }
-        let song = episode.toSongItem()
-        Task {
-            let saved = await EpisodePlaybackStore.shared.position(for: episode.videoId)
-            let resumeAt: TimeInterval? = if let saved, saved.position > 10, !saved.isFinished {
-                saved.position
-            } else {
-                nil
-            }
-            PlaybackQueue.play(song, in: songs, log: Log.podcastDetail, context: "playEpisode")
-            guard let resumeAt else { return }
-            // Wait until this episode's file is actually loaded before seeking.
-            // A fixed delay races slow stream resolves (BotGuard etc.): the seek
-            // lands on the old file (or nothing) and the fresh load starts at 0.
-            for _ in 0..<75 {
-                try? await Task.sleep(for: .milliseconds(200))
-                if PlayerController.shared.currentVideoId == episode.videoId { break }
-            }
-            guard PlayerController.shared.currentVideoId == episode.videoId else { return }
-            PlayerController.shared.seek(to: resumeAt)
+        let items = podcast.episodes.map {
+            PodcastPlaybackEpisode(
+                episode: $0,
+                showTitle: podcast.author ?? podcast.title,
+                showBrowseId: podcast.browseId,
+                channelThumbnailUrl: podcast.thumbnailUrl
+            )
         }
+        let target = PodcastPlaybackEpisode(
+            episode: episode,
+            showTitle: podcast.author ?? podcast.title,
+            showBrowseId: podcast.browseId,
+            channelThumbnailUrl: podcast.thumbnailUrl
+        )
+        PodcastPlayerController.shared.play(target, in: items)
     }
 }
 
@@ -605,7 +803,7 @@ struct PodcastMoreSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        SheetChrome {
+        SheetChrome(detents: [.height(355)]) {
             MenuCard {
                 MenuRow(
                     icon: isSubscribed ? "checkmark.circle.fill" : "plus.circle",
@@ -656,9 +854,15 @@ struct PodcastMoreSheet: View {
     }
 
     private func addToQueue() {
-        let np = NowPlaying.shared
-        np.queueSongs.append(contentsOf: podcast.episodes.map { $0.toSongItem() })
-        np.persistQueueState()
+        let items = podcast.episodes.map {
+            PodcastPlaybackEpisode(
+                episode: $0,
+                showTitle: podcast.author ?? podcast.title,
+                showBrowseId: podcast.browseId,
+                channelThumbnailUrl: podcast.thumbnailUrl
+            )
+        }
+        PodcastPlayerController.shared.queue.append(contentsOf: items)
     }
 
     private func downloadAll() {
@@ -726,98 +930,246 @@ private struct ExpandableDescriptionText: View {
     }
 }
 
-// MARK: - Episode row matching YouTube Music: thumbnail + title +
-// description snippet + "views • date • duration" meta line.
+// MARK: - Isolated Scroll Top Bar (prevents scroll progress from re-rendering the LazyVStack)
+
+private struct PodcastShowTopBar: View {
+    let title: String?
+    let hasOptions: Bool
+    let scrollState: PodcastScrollBarState
+    let onBack: () -> Void
+    let onMore: () -> Void
+
+    var body: some View {
+        let progress = scrollState.progress
+        HStack(spacing: 8) {
+            Button {
+                Haptics.light()
+                onBack()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.satoshi(size: 16, weight: .semibold))
+                    .foregroundStyle(AudiaTheme.textPrimary)
+                    .frame(width: 40, height: 40)
+                    .contentShape(Circle())
+                    .audiaGlassCircle(isActive: false, isInteractive: true)
+            }
+            .buttonStyle(BouncyScaleButtonStyle(scale: 0.90))
+            .accessibilityLabel("Back")
+
+            Spacer(minLength: 0)
+
+            if let title {
+                Text(title)
+                    .font(.satoshi(.headline))
+                    .foregroundStyle(AudiaTheme.textPrimary)
+                    .lineLimit(1)
+                    .padding(.horizontal, 16)
+                    .frame(height: 40)
+                    .audiaGlassCapsule(isInteractive: false)
+                    .opacity(progress)
+            }
+
+            Spacer(minLength: 0)
+
+            if hasOptions {
+                Button {
+                    Haptics.light()
+                    onMore()
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.satoshi(size: 16, weight: .semibold))
+                        .foregroundStyle(AudiaTheme.textPrimary)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Circle())
+                        .audiaGlassCircle(isActive: false, isInteractive: true)
+                }
+                .buttonStyle(BouncyScaleButtonStyle(scale: 0.90))
+                .accessibilityLabel("More options")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .background(alignment: .top) {
+            LinearGradient(
+                stops: [
+                    .init(color: AudiaTheme.background, location: 0.0),
+                    .init(color: AudiaTheme.background.opacity(0.85), location: 0.55),
+                    .init(color: AudiaTheme.background.opacity(0.0), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 110)
+            .opacity(progress)
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+// MARK: - Episode Card Row (fast 120fps scrolling — no per-row glassEffect compositor shaders)
 
 private struct EpisodeRowView: View {
     let episode: EpisodeItem
+    let channelThumbnailUrl: String?
+    let showBrowseId: String
+    let showTitle: String
+    let isDownloaded: Bool
+    let savedProgress: Double?
     var onTap: () -> Void
-    var onNavigate: ((DetailRoute) -> Void)?
 
-    @ObservedObject private var downloadManager = DownloadManager.shared
-    @State private var progress: Double = 0
-    @State private var hasResume = false
-    @State private var showMenu = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(SettingsStore.self) private var settings
+    @State private var podcastPlayer = PodcastPlayerController.shared
+
+    private var effectiveAccent: Color {
+        settings.accentName == AccentPreset.all.first?.name ? AudiaTheme.primary : settings.accentColor
+    }
+
+    private var isCurrentEpisode: Bool {
+        podcastPlayer.currentEpisode?.videoId == episode.videoId
+    }
+
+    private var isPlayingCurrent: Bool {
+        isCurrentEpisode && podcastPlayer.isPlaying
+    }
+
+    private var channelStampedSong: SongItem {
+        var song = episode.toSongItem()
+        song.thumbnailUrl = channelThumbnailUrl
+        return song
+    }
+
+    private var conciseMetaLine: String {
+        var parts: [String] = []
+        if let date = episode.publishDate, !date.isEmpty {
+            parts.append(date)
+        }
+        if episode.duration > 0 {
+            parts.append(episode.duration.wordsDuration)
+        }
+        if parts.isEmpty {
+            return episode.metaLine
+        }
+        return parts.joined(separator: " • ")
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 12) {
-                AsyncImageView(url: episode.thumbnailUrl)
-                    .frame(width: 72, height: 72)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .onTapGesture(perform: onTap)
+        HStack(alignment: .center, spacing: 12) {
+            PodcastArtworkView(
+                explicitChannelURL: channelThumbnailUrl,
+                showBrowseId: showBrowseId,
+                showTitle: showTitle,
+                size: 64,
+                cornerRadius: 12
+            )
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(episode.title)
-                        .font(.satoshi(.subheadline))
-                        .fontWeight(.semibold)
-                        .foregroundColor(.primary)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(episode.title)
+                    .font(.satoshi(size: 15, weight: .bold))
+                    .foregroundStyle(isCurrentEpisode ? effectiveAccent : AudiaTheme.textPrimary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                if let desc = episode.descriptionText?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !desc.isEmpty {
+                    Text(desc)
+                        .font(.satoshi(size: 13))
+                        .foregroundStyle(AudiaTheme.textSecondary)
                         .lineLimit(2)
-                        .onTapGesture(perform: onTap)
+                        .multilineTextAlignment(.leading)
+                }
 
-                    if let desc = episode.descriptionText, !desc.isEmpty {
-                        // Own tap handling (expand/collapse) so toggling More
-                        // never starts playback; short text still plays.
-                        ExpandableDescriptionText(
-                            text: desc,
-                            collapsedLimit: 110,
-                            alignment: .leading,
-                            onInactiveTap: onTap
-                        )
+                HStack(spacing: 5) {
+                    if isDownloaded {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(effectiveAccent)
+                            .accessibilityLabel("Downloaded")
                     }
-
-                    HStack(spacing: 4) {
-                        if downloadManager.isDownloaded(videoId: episode.videoId) {
-                            Image(systemName: "arrow.down.circle.fill")
-                                .font(.satoshi(.caption))
-                                .foregroundStyle(.secondary)
-                                .accessibilityLabel("Downloaded")
-                        }
-                        Text(episode.metaLine)
-                            .font(.satoshi(.caption))
-                            .foregroundStyle(AudiaTheme.textSecondary)
+                    if !conciseMetaLine.isEmpty {
+                        Text(conciseMetaLine)
+                            .font(.satoshi(size: 12, weight: .medium))
+                            .foregroundStyle(AudiaTheme.textMuted)
                             .lineLimit(1)
                     }
-                    .onTapGesture(perform: onTap)
                 }
 
-                Spacer(minLength: 0)
-
-                MoreButton {
-                    showMenu = true
+                if let savedProgress {
+                    ProgressView(value: savedProgress)
+                        .progressViewStyle(.linear)
+                        .tint(effectiveAccent)
+                        .scaleEffect(y: 0.75, anchor: .center)
+                        .padding(.top, 2)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            if hasResume {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color(.systemGray5))
-                        Capsule().fill(Color.accentColor)
-                            .frame(width: max(4, geo.size.width * progress))
+            Button {
+                Haptics.playTrack()
+                if isCurrentEpisode {
+                    podcastPlayer.togglePlayPause()
+                } else {
+                    onTap()
+                }
+            } label: {
+                Group {
+                    if isCurrentEpisode && podcastPlayer.isLoading {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Image(systemName: isPlayingCurrent ? "pause.fill" : "play.fill")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(isPlayingCurrent ? effectiveAccent : AudiaTheme.textPrimary)
+                            .offset(x: isPlayingCurrent ? 0 : 1)
                     }
                 }
-                .frame(height: 3)
-                .padding(.leading, 100)
-                .padding(.trailing, 16)
-                .padding(.bottom, 6)
+                .frame(width: 38, height: 38)
+                .background(
+                    Circle().fill(
+                        isPlayingCurrent
+                            ? effectiveAccent.opacity(0.16)
+                            : (colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06))
+                    )
+                )
+                .contentShape(Circle())
+            }
+            .buttonStyle(BouncyScaleButtonStyle(scale: 0.9))
+            .accessibilityLabel(isPlayingCurrent ? "Pause episode" : "Play episode")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(colorScheme == .dark ? Color.white.opacity(0.05) : Color.black.opacity(0.035))
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .onTapGesture {
+            Haptics.playTrack()
+            if isCurrentEpisode {
+                podcastPlayer.togglePlayPause()
+            } else {
+                onTap()
             }
         }
-        .sheet(isPresented: $showMenu) {
-            SongMenuSheet(
-                song: episode.toSongItem(),
-                onNavigate: { onNavigate?($0) }
-            )
-        }
-        .task(id: episode.videoId) {
-            // Tracked progress drives the bar and auto-resume on tap.
-            if let saved = await EpisodePlaybackStore.shared.position(for: episode.videoId),
-               !saved.isFinished, saved.position > 10 {
-                progress = saved.progress
-                hasResume = true
+        .contextMenu {
+            Button {
+                onTap()
+            } label: {
+                Label("Play Episode", systemImage: "play.fill")
+            }
+            if isDownloaded {
+                Button(role: .destructive) {
+                    Task { await DownloadManager.shared.delete(videoId: episode.videoId) }
+                } label: {
+                    Label("Remove Download", systemImage: "trash")
+                }
             } else {
-                hasResume = false
+                Button {
+                    Task { await DownloadManager.shared.download(song: channelStampedSong) }
+                } label: {
+                    Label("Download Episode", systemImage: "arrow.down.circle")
+                }
             }
         }
     }

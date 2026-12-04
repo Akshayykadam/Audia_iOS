@@ -229,10 +229,17 @@ enum LibrarySongSort: String, CaseIterable, Sendable, Identifiable {
 
 extension DatabaseService {
 
-    /// Updates the liked status of a song, creating the entity if it does not exist yet.
+    /// Sets `liked` flag on `song`, marking `is_episode = 1` when the ID belongs to a podcast episode.
     func setLiked(videoId: String, liked: Bool, song: SongItem? = nil) async throws {
         try await dbPool.write { db in
             let existing = try SongEntity.fetchOne(db, key: videoId)
+            let isKnownEpisode = try (song?.isPodcastEpisode == true)
+                || (existing?.isEpisode == true)
+                || Bool.fetchOne(
+                    db,
+                    sql: "SELECT EXISTS(SELECT 1 FROM episode WHERE id = ?) OR EXISTS(SELECT 1 FROM podcast_episode_map WHERE episode_id = ?)",
+                    arguments: [videoId, videoId]
+                ) ?? false
             let songTitle = (song?.title.isEmpty == false) ? song?.title : nil
             var entity = SongEntity.merging(
                 existing: existing,
@@ -242,9 +249,11 @@ extension DatabaseService {
                 albumName: song?.album ?? existing?.albumName,
                 duration: (song?.duration ?? 0) > 0 ? (song?.duration ?? 0) : (existing?.duration ?? 0),
                 thumbnailUrl: song?.thumbnailUrl ?? existing?.thumbnailUrl ?? ArtworkURLs.fallback(for: videoId),
-                liked: liked
+                liked: liked,
+                isEpisode: isKnownEpisode
             )
             entity.liked = liked
+            entity.isEpisode = isKnownEpisode
             if liked && existing?.liked != true {
                 entity.createDate = Date()
             }
@@ -253,14 +262,52 @@ extension DatabaseService {
         }
     }
 
+    /// SQL predicate excluding podcast episodes from music song queries.
+    private static let nonPodcastSongConditionSQL = """
+        song.is_episode = 0
+        AND song.id NOT IN (SELECT id FROM episode)
+        AND song.id NOT IN (SELECT episode_id FROM podcast_episode_map)
+        AND NOT (
+            COALESCE(song.album_name, '') = ''
+            AND (
+                LOWER(COALESCE(song.artist_name, '')) IN (SELECT LOWER(name) FROM podcast)
+                OR LOWER(COALESCE(song.artist_name, '')) IN (SELECT LOWER(name) FROM artist WHERE is_podcast_channel = 1)
+            )
+        )
+        """
+
+    func fetchPodcastFilterSnapshot() async -> PodcastFilterSnapshot {
+        (try? await dbPool.read { db in
+            let episodeIds = try String.fetchAll(db, sql: """
+                SELECT id FROM episode
+                UNION SELECT episode_id FROM podcast_episode_map
+                UNION SELECT id FROM song WHERE is_episode = 1
+                """)
+            let showIds = try String.fetchAll(db, sql: """
+                SELECT id FROM podcast
+                UNION SELECT id FROM artist WHERE is_podcast_channel = 1
+                """)
+            let showNames = try String.fetchAll(db, sql: """
+                SELECT name FROM podcast
+                UNION SELECT name FROM artist WHERE is_podcast_channel = 1
+                """)
+            return PodcastFilterSnapshot(
+                episodeIds: Set(episodeIds),
+                showIds: Set(showIds),
+                showNamesLowercased: Set(showNames.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+            )
+        }) ?? .empty
+    }
+
     /// Liked songs ordered by play count (for QuickPicks)
     func fetchLikedSongs() async throws -> [SongEntity] {
         try await dbPool.read { db in
-            try SongEntity
-                .filter(Column("liked") == true)
-                .order(Column("total_play_time").desc)
-                .limit(25)
-                .fetchAll(db)
+            try SongEntity.fetchAll(db, sql: """
+                SELECT * FROM song
+                WHERE liked = 1 AND \(Self.nonPodcastSongConditionSQL)
+                ORDER BY total_play_time DESC
+                LIMIT 25
+                """)
         }
     }
 
@@ -268,18 +315,21 @@ extension DatabaseService {
     func fetchRecentSongs(days: Int = 30, limit: Int = 20) async throws -> [SongEntity] {
         try await dbPool.read { db in
             let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? Date()
-            let recentIds = try Event
-                .filter(Column("timestamp") > cutoff)
-                .select(Column("song_id"))
-                .distinct()
-                .order(Column("timestamp").desc)
-                .limit(limit)
-                .asRequest(of: String.self)
-                .fetchAll(db)
-            guard !recentIds.isEmpty else { return [] }
-            let byId = try Self.fetchSongMapByIds(recentIds, db: db)
-            // Preserve recency order from recentIds (distinct order by timestamp desc)
-            return recentIds.compactMap { byId[$0] }
+            let df = ISO8601DateFormatter()
+            let cutoffStr = df.string(from: cutoff)
+            return try SongEntity.fetchAll(db, sql: """
+                SELECT song.* FROM song
+                JOIN (
+                    SELECT song_id, MAX(timestamp) AS last_ts
+                    FROM event
+                    WHERE timestamp > ?
+                    GROUP BY song_id
+                    ORDER BY last_ts DESC
+                ) AS recent ON song.id = recent.song_id
+                WHERE \(Self.nonPodcastSongConditionSQL)
+                ORDER BY recent.last_ts DESC
+                LIMIT ?
+                """, arguments: [cutoffStr, limit])
         }
     }
 
@@ -292,6 +342,7 @@ extension DatabaseService {
             return try SongEntity.fetchAll(db, sql: """
                 SELECT * FROM song
                 WHERE liked = 1
+                AND \(Self.nonPodcastSongConditionSQL)
                 AND id NOT IN (SELECT DISTINCT song_id FROM event WHERE timestamp > ?)
                 ORDER BY total_play_time ASC
                 LIMIT ?
@@ -310,42 +361,53 @@ extension DatabaseService {
         }
     }
 
-    /// Most played artists (from subscribed artists)
+    /// Most played artists (from subscribed artists, excluding podcast channels)
     func fetchArtists(limit: Int = 10) async throws -> [ArtistEntity] {
         try await dbPool.read { db in
-            try ArtistEntity
-                .filter(Column("bookmarked_at") != nil)
-                .order(Column("name").asc)
-                .limit(limit)
-                .fetchAll(db)
+            try ArtistEntity.fetchAll(db, sql: """
+                SELECT * FROM artist
+                WHERE bookmarked_at IS NOT NULL
+                AND is_podcast_channel = 0
+                AND id NOT IN (SELECT id FROM podcast)
+                ORDER BY name ASC
+                LIMIT ?
+                """, arguments: [limit])
         }
     }
 
-    /// User's playlists
+    /// User's playlists (excluding podcast auto-playlists)
     func fetchPlaylists(limit: Int = 10) async throws -> [PlaylistEntity] {
         try await dbPool.read { db in
-            try PlaylistEntity
-                .filter(Column("bookmarked_at") != nil)
-                .order(Column("bookmarked_at").desc)
-                .limit(limit)
-                .fetchAll(db)
+            try PlaylistEntity.fetchAll(db, sql: """
+                SELECT * FROM playlist
+                WHERE bookmarked_at IS NOT NULL
+                AND id NOT IN ('SE', 'VLSE')
+                AND id NOT LIKE 'MPSP%'
+                AND LOWER(name) != 'episodes for later'
+                ORDER BY bookmarked_at DESC
+                LIMIT ?
+                """, arguments: [limit])
         }
     }
 
     func fetchAllLikedSongs(sort: LibrarySongSort = .recentlyAdded) async throws -> [SongEntity] {
         try await dbPool.read { db in
-            var request = SongEntity.filter(Column("liked") == true)
+            let orderClause: String
             switch sort {
             case .title:
-                request = request.order(Column("title").asc)
+                orderClause = "title ASC"
             case .artist:
-                request = request.order(Column("artist_name").asc, Column("title").asc)
+                orderClause = "artist_name ASC, title ASC"
             case .recentlyAdded:
-                request = request.order(Column("modify_date").desc)
+                orderClause = "modify_date DESC"
             case .mostPlayed:
-                request = request.order(Column("total_play_time").desc)
+                orderClause = "total_play_time DESC"
             }
-            return try request.fetchAll(db)
+            return try SongEntity.fetchAll(db, sql: """
+                SELECT * FROM song
+                WHERE liked = 1 AND \(Self.nonPodcastSongConditionSQL)
+                ORDER BY \(orderClause)
+                """)
         }
     }
 
@@ -367,19 +429,33 @@ extension DatabaseService {
         }
     }
 
-    func fetchAllLikedSongCount() async throws -> Int {
-        try await dbPool.read { db in
-            try SongEntity.filter(Column("liked") == true).fetchCount(db)
+    func fetchEpisodes(ids: [String]) async throws -> [EpisodeEntity] {
+        guard !ids.isEmpty else { return [] }
+        return try await dbPool.read { db in
+            try EpisodeEntity
+                .filter(ids.contains(Column("id")))
+                .fetchAll(db)
         }
     }
 
-    /// All library songs known locally (liked, imported, downloaded, played)
+    func fetchAllLikedSongCount() async throws -> Int {
+        try await dbPool.read { db in
+            try Int.fetchOne(db, sql: """
+                SELECT COUNT(*) FROM song
+                WHERE liked = 1 AND \(Self.nonPodcastSongConditionSQL)
+                """) ?? 0
+        }
+    }
+
+    /// All library songs known locally (liked, imported, downloaded, played), excluding podcasts.
     func fetchLibrarySongs(limit: Int = 100) async throws -> [SongEntity] {
         try await dbPool.read { db in
-            try SongEntity
-                .order(Column("total_play_time").desc, Column("modify_date").desc)
-                .limit(limit)
-                .fetchAll(db)
+            try SongEntity.fetchAll(db, sql: """
+                SELECT * FROM song
+                WHERE \(Self.nonPodcastSongConditionSQL)
+                ORDER BY total_play_time DESC, modify_date DESC
+                LIMIT ?
+                """, arguments: [limit])
         }
     }
 
@@ -388,6 +464,7 @@ extension DatabaseService {
             try SongEntity.fetchAll(db, sql: """
                 SELECT * FROM song
                 WHERE total_play_time > 0
+                AND \(Self.nonPodcastSongConditionSQL)
                 ORDER BY total_play_time DESC
                 LIMIT ?
             """, arguments: [limit])
@@ -403,8 +480,9 @@ extension DatabaseService {
                     WHERE timestamp > ? AND timestamp <= ?
                     GROUP BY song_id
                     ORDER BY SUM(play_time) DESC
-                    LIMIT ?
                 ) AS top ON song.id = top.song_id
+                WHERE \(Self.nonPodcastSongConditionSQL)
+                LIMIT ?
             """, arguments: [from, to, limit])
         }
     }
@@ -426,7 +504,13 @@ extension DatabaseService {
 
     func fetchHistory(limit: Int = 50, since: Date? = nil) async throws -> [HistoryEntry] {
         try await dbPool.read { db in
-            var request = Event.order(Column("timestamp").desc)
+            var request = Event
+                .filter(sql: """
+                    song_id NOT IN (SELECT id FROM episode)
+                    AND song_id NOT IN (SELECT episode_id FROM podcast_episode_map)
+                    AND song_id NOT IN (SELECT id FROM song WHERE NOT (\(Self.nonPodcastSongConditionSQL)))
+                    """)
+                .order(Column("timestamp").desc)
             if let since {
                 request = request.filter(Column("timestamp") >= since)
             }
@@ -440,6 +524,68 @@ extension DatabaseService {
             let songs = try Self.fetchSongMapByIds(songIds, db: db)
 
             return events.map { HistoryEntry(event: $0, song: songs[$0.songId]) }
+        }
+    }
+}
+
+/// Snapshot of known podcast episode IDs and show names/IDs used to keep podcasts
+/// isolated from Music feeds, History, Liked, Downloads, and Top charts.
+struct PodcastFilterSnapshot: Sendable {
+    let episodeIds: Set<String>
+    let showIds: Set<String>
+    let showNamesLowercased: Set<String>
+
+    static let empty = PodcastFilterSnapshot(episodeIds: [], showIds: [], showNamesLowercased: [])
+
+    func isPodcastEpisode(
+        videoId: String,
+        artistNames: [String] = [],
+        artistIds: [String?] = [],
+        albumName: String? = nil,
+        musicVideoType: String? = nil
+    ) -> Bool {
+        if musicVideoType == "MUSIC_VIDEO_TYPE_PODCAST_EPISODE" { return true }
+        if episodeIds.contains(videoId) { return true }
+        if artistIds.compactMap({ $0 }).contains(where: { showIds.contains($0) || $0.hasPrefix("MPSP") }) {
+            return true
+        }
+        let hasNoAlbum = (albumName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        if hasNoAlbum {
+            for name in artistNames {
+                let key = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if !key.isEmpty && showNamesLowercased.contains(key) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    func isPodcastSong(_ song: SongItem) -> Bool {
+        isPodcastEpisode(
+            videoId: song.videoId,
+            artistNames: song.artists.map(\.name),
+            artistIds: song.artists.map(\.id),
+            albumName: song.album,
+            musicVideoType: song.musicVideoType
+        )
+    }
+
+    func isPodcastYTItem(_ item: YTItem) -> Bool {
+        switch item {
+        case .podcast, .episode:
+            return true
+        case .song(let song):
+            return isPodcastSong(song)
+        case .artist(let artist):
+            return artist.browseId.hasPrefix("MPSP")
+                || showIds.contains(artist.browseId)
+                || showNamesLowercased.contains(artist.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        case .playlist(let playlist):
+            let title = playlist.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return playlist.id == "SE" || playlist.id == "VLSE" || playlist.id.hasPrefix("MPSP") || title == "episodes for later"
+        case .album(let album):
+            return album.browseId.hasPrefix("MPSP") || showIds.contains(album.browseId)
         }
     }
 }

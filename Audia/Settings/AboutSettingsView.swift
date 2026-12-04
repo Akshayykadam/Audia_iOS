@@ -18,14 +18,23 @@ struct AboutSettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+
+                HStack {
+                    Text("Developer")
+                    Spacer()
+                    Text("Akshay Kadam")
+                        .foregroundStyle(.secondary)
+                }
             }
 
-            Section {
-                Link(destination: URL(string: "https://github.com/Akshayykadam/Audia_iOS")!) {
-                    Text("GitHub")
+            if let githubURL = URL(string: "https://github.com/Akshayykadam/Audia_iOS") {
+                Section {
+                    Link(destination: githubURL) {
+                        Text("GitHub")
+                    }
+                } header: {
+                    Text("Links")
                 }
-            } header: {
-                Text("Links")
             }
         }
         .navigationTitle("About")

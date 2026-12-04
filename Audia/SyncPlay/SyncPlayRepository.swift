@@ -150,6 +150,7 @@ final class SyncPlayRepository {
     }
 
     private func disconnectSession() {
+        let hadSession = currentSession != nil
         pendingJoinAction = nil
         sessionToken = nil
         wasHostSession = false
@@ -157,14 +158,15 @@ final class SyncPlayRepository {
         myParticipantId = nil
         timeSyncEngine.reset()
         client.disconnect()
-        onSessionChanged?(nil)
+        if hadSession {
+            onSessionChanged?(nil)
+        }
     }
 
     private func handleConnectionStateChange(_ state: SyncConnectionState) {
         onConnectionStateChanged?(state)
         switch state {
         case .connected:
-            client.triggerPingBurst()
             if let action = pendingJoinAction {
                 action()
                 pendingJoinAction = nil

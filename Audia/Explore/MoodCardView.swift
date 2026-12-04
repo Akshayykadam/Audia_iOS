@@ -5,85 +5,73 @@
 
 import SwiftUI
 
-/// Compact browse card with an iconic vertical left accent stripe, ambient glow bleed,
-/// bold leading typography, and mood-specific SF Symbol iconography.
+/// Apple Music-style browse card with a saturated color backdrop,
+/// full-bleed photography, bottom scrim, and bold bottom-left white title.
 struct MoodCardView: View {
     let mood: MoodItem
+    var thumbnailUrl: String? = nil
 
     var body: some View {
         let color = resolvedColor
         let iconName = resolvedIcon
 
-        HStack(spacing: 0) {
-            // Left vertical accent stripe with smooth rounded caps
-            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                .fill(color)
-                .frame(width: 4.5)
-                .padding(.vertical, 10)
-                .padding(.leading, 7)
-
-            // Mood title (leading-aligned, bold, multi-line capable)
-            Text(LocalizedStringKey(mood.title))
-                .font(.satoshi(size: 15, weight: .bold))
-                .foregroundStyle(AudiaTheme.textPrimary)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-                .padding(.leading, 10)
-                .padding(.trailing, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            // Mood-specific SF Symbol icon badge
-            Image(systemName: iconName)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(color.opacity(0.85))
-                .frame(width: 28, height: 28)
-                .padding(.trailing, 10)
-        }
-        .frame(width: 158, height: 60)
-        .background(
-            ZStack(alignment: .leading) {
-                // Base surface
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(AudiaTheme.surfaceVariant)
-
-                // Soft ambient horizontal gradient radiating from the left stripe
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                color.opacity(0.20),
-                                color.opacity(0.04),
-                                Color.clear
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-            }
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            color.opacity(0.45),
-                            AudiaTheme.surfaceBorder.opacity(0.7)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    ),
-                    lineWidth: 1
+        Color.clear
+            .frame(height: 104)
+            .background(
+                LinearGradient(
+                    colors: [color, color.opacity(0.82)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
                 )
-        )
+            )
+            .overlay {
+                if let thumbnailUrl {
+                    AsyncImageView(url: thumbnailUrl)
+                        .scaledToFill()
+                        .opacity(0.55)
+                        .allowsHitTesting(false)
+                } else {
+                    Image(systemName: iconName)
+                        .font(.system(size: 46, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.20))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .padding(.top, 10)
+                        .padding(.trailing, 12)
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.52)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 62)
+                .allowsHitTesting(false)
+            }
+            .overlay(alignment: .bottomLeading) {
+                Text(LocalizedStringKey(mood.title))
+                    .font(.satoshi(size: 16, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+                    .allowsHitTesting(false)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(.white.opacity(0.14), lineWidth: 0.5)
+                    .allowsHitTesting(false)
+            )
     }
 
     // MARK: - Color Resolution
 
     private var resolvedColor: Color {
-        if let raw = mood.stripeColor {
-            return Color(argb: raw)
-        }
-        return Self.fallbackColor(for: mood.title)
+        Self.fallbackColor(for: mood.title)
     }
 
     static func fallbackColor(for title: String) -> Color {

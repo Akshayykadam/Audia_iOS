@@ -8,15 +8,34 @@ import SwiftUI
 /// Titled horizontal-scroll section shared by the Home and Explore tabs:
 /// a `NavigationTitleView` header over horizontally scrolling content with
 /// standard edge padding.
-struct HorizontalSection<Content: View>: View {
+struct HorizontalSection<Content: View, Trailing: View>: View {
     let title: String
     var vSpacing: CGFloat = 0
     var contentVerticalPadding: CGFloat = 4
+    @ViewBuilder let trailing: () -> Trailing
     @ViewBuilder let content: () -> Content
+
+    init(
+        title: String,
+        vSpacing: CGFloat = 0,
+        contentVerticalPadding: CGFloat = 4,
+        @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() },
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.title = title
+        self.vSpacing = vSpacing
+        self.contentVerticalPadding = contentVerticalPadding
+        self.trailing = trailing
+        self.content = content
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: vSpacing) {
-            NavigationTitleView(title: title)
+            HStack(alignment: .center, spacing: 8) {
+                NavigationTitleView(title: title)
+                trailing()
+                    .padding(.trailing, DesignTokens.screenHPadding)
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 content()
                     .padding(.horizontal, DesignTokens.screenHPadding)

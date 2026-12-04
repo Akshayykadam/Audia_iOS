@@ -715,7 +715,7 @@ struct ArtistDetailView: View {
                 .padding(.top, 24)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: spacing) {
+                LazyHStack(spacing: spacing) {
                     content()
                 }
                 .padding(.horizontal, 16)

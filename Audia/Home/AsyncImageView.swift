@@ -10,14 +10,24 @@ struct AsyncImageView: View {
     let url: String?
     var contentMode: ContentMode = .fill
     var targetSize: CGSize? = nil
+    var preferSquareAlbumArt: Bool = true
     @Environment(\.displayScale) private var displayScale
     @State private var loadedImage: UIImage?
+    private let artworkStore = AlbumArtworkStore.shared
 
-    init(url: String?, contentMode: ContentMode = .fill, targetSize: CGSize? = nil) {
+    init(url: String?, contentMode: ContentMode = .fill, targetSize: CGSize? = nil, preferSquareAlbumArt: Bool = true) {
         self.url = url
         self.contentMode = contentMode
         self.targetSize = targetSize
-        if let urlString = url, !urlString.hasPrefix("localcover://") {
+        self.preferSquareAlbumArt = preferSquareAlbumArt
+        let isSquareTarget = targetSize.map {
+            guard $0.width > 0, $0.height > 0 else { return true }
+            return max($0.width / $0.height, $0.height / $0.width) <= 1.2
+        } ?? true
+        let initialURL = (preferSquareAlbumArt && isSquareTarget)
+            ? (AlbumArtworkStore.shared.resolvedURL(for: url) ?? url)
+            : url
+        if let urlString = initialURL, !urlString.hasPrefix("localcover://") {
             let preferred = normalizeThumbnailURL(urlString, pixels: 720)
             let hiRes = normalizeThumbnailURL(urlString, pixels: 1200)
             if let u1200 = URL(string: hiRes), let cached = ArtworkLoader.cachedImage(for: u1200) {
@@ -28,22 +38,34 @@ struct AsyncImageView: View {
         }
     }
 
+    private func isSquareSize(_ size: CGSize) -> Bool {
+        guard size.width > 0, size.height > 0 else { return true }
+        return max(size.width / size.height, size.height / size.width) <= 1.2
+    }
+
+    private func effectiveURL(for size: CGSize) -> String? {
+        guard preferSquareAlbumArt, isSquareSize(size) else { return url }
+        return artworkStore.resolvedURL(for: url) ?? url
+    }
+
     var body: some View {
         if let target = targetSize {
+            let resolved = effectiveURL(for: target)
             content(size: target)
                 .frame(width: target.width, height: target.height)
-                .task(id: url) {
-                    await loadImage(targetSize: target)
+                .task(id: resolved) {
+                    await loadImage(targetSize: target, resolvedURLString: resolved)
                 }
         } else {
             GeometryReader { geometry in
                 let w = geometry.size.width
                 let h = geometry.size.height
-                let taskId = "\(url ?? "")_\(Int(w / 24))x\(Int(h / 24))"
+                let resolved = effectiveURL(for: geometry.size)
+                let taskId = "\(resolved ?? "")_\(Int(w / 24))x\(Int(h / 24))"
                 content(size: geometry.size)
                     .task(id: taskId) {
                         guard w > 1, h > 1 else { return }
-                        await loadImage(targetSize: geometry.size)
+                        await loadImage(targetSize: geometry.size, resolvedURLString: resolved)
                     }
             }
         }
@@ -63,18 +85,36 @@ struct AsyncImageView: View {
         }
     }
 
-    private func loadImage(targetSize: CGSize) async {
-        guard let urlString = url else {
+    private func loadImage(targetSize: CGSize, resolvedURLString: String?) async {
+        if preferSquareAlbumArt, isSquareSize(targetSize) {
+            artworkStore.resolveIfNeeded(for: url)
+        }
+        guard let urlString = resolvedURLString else {
             loadedImage = nil
             return
         }
         let maxPt = max(targetSize.width, targetSize.height)
+        let decodeSide: CGFloat
+        let rung: Int
+        if maxPt <= 56 {
+            decodeSide = 160
+            rung = 360
+        } else if maxPt <= 160 {
+            decodeSide = 360
+            rung = 720
+        } else if maxPt <= 320 {
+            decodeSide = 720
+            rung = 720
+        } else {
+            decodeSide = 1200
+            rung = 1200
+        }
+
         let resolvedURL: URL?
         if urlString.hasPrefix("localcover://") {
             let filename = String(urlString.dropFirst("localcover://".count))
             resolvedURL = PlaylistCoverStorage.url(for: filename)
         } else {
-            let rung = maxPt > 160 ? 1200 : 720
             let normalized = normalizeThumbnailURL(urlString, pixels: rung)
             resolvedURL = URL(string: normalized)
         }
@@ -82,13 +122,14 @@ struct AsyncImageView: View {
             loadedImage = nil
             return
         }
-        let request = ImageRequest(url: url)
+        let request = ImageRequest(
+            url: url,
+            processors: [ImageProcessors.Resize(size: CGSize(width: decodeSide, height: decodeSide), contentMode: .aspectFill)]
+        )
         do {
             let image = try await ImagePipeline.shared.image(for: request)
             guard !Task.isCancelled else { return }
-            withAnimation(.easeInOut(duration: 0.2)) {
-                loadedImage = image
-            }
+            loadedImage = image
         } catch {
             guard !Task.isCancelled else { return }
             loadedImage = nil

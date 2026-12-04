@@ -4,12 +4,13 @@
 //
 
 import Foundation
+import NaturalLanguage
 
 struct LyricLine: Identifiable, Equatable, Sendable {
     let id: Int
     let time: TimeInterval?
     let text: String
-    var translatedText: String?
+    var romanizedText: String?
 }
 
 struct LyricsResult: Equatable, Sendable {
@@ -21,7 +22,7 @@ actor LyricsService {
     static let shared = LyricsService()
 
     private var cache: [String: LyricsResult] = [:]
-    private var translationCache: [String: [Int: String]] = [:]
+    private var romanizationCache: [String: [Int: String]] = [:]
 
     func fetchLyrics(videoId: String, title: String, artist: String, duration: TimeInterval) async -> LyricsResult? {
         if let cached = cache[videoId] {
@@ -54,26 +55,75 @@ actor LyricsService {
         return nil
     }
 
-    func translateLines(videoId: String, lines: [LyricLine], targetLanguage: String? = nil) async -> [LyricLine] {
-        let lang = targetLanguage ?? (Locale.current.language.languageCode?.identifier ?? "en")
-        let cacheKey = "\(videoId)_\(lang)"
-
-        if let cachedMap = translationCache[cacheKey] {
+    func romanizeLines(videoId: String, lines: [LyricLine]) async -> [LyricLine] {
+        if let cachedMap = romanizationCache[videoId] {
             return lines.map { line in
                 var copy = line
-                copy.translatedText = cachedMap[line.id]
+                copy.romanizedText = cachedMap[line.id]
                 return copy
             }
         }
 
-        let nonEmpty = lines.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        guard !nonEmpty.isEmpty else { return lines }
-
-        // Batch all lines in a single request separated by newlines
-        let joined = nonEmpty.map(\.text).joined(separator: "\n")
-        guard let encoded = joined.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=\(lang)&dt=t&q=\(encoded)") else {
+        let targetLines = lines.filter {
+            let trimmed = $0.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !trimmed.isEmpty && Self.containsNonLatinLetters(trimmed)
+        }
+        guard !targetLines.isEmpty else {
+            romanizationCache[videoId] = [:]
             return lines
+        }
+
+        let sample = targetLines.prefix(8).map(\.text).joined(separator: "\n")
+        let hasKana = targetLines.contains { Self.containsJapaneseKana($0.text) }
+        let isJapaneseSong = hasKana || NLLanguageRecognizer.dominantLanguage(for: sample) == .japanese
+
+        var map: [Int: String] = [:]
+        if isJapaneseSong {
+            for line in targetLines {
+                let romanized = Self.romanizeJapanese(line.text)
+                if !romanized.isEmpty,
+                   romanized.caseInsensitiveCompare(line.text.trimmingCharacters(in: .whitespacesAndNewlines)) != .orderedSame {
+                    map[line.id] = romanized
+                }
+            }
+        } else {
+            // Chunk requests so long songs stay well within URL query limits.
+            let chunkSize = 25
+            for start in stride(from: 0, to: targetLines.count, by: chunkSize) {
+                let chunk = Array(targetLines[start..<min(start + chunkSize, targetLines.count)])
+                if let chunkResults = await fetchGoogleRomanizationChunk(chunk) {
+                    for (idx, line) in chunk.enumerated() where idx < chunkResults.count {
+                        let romanized = chunkResults[idx].trimmingCharacters(in: .whitespacesAndNewlines)
+                        let original = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !romanized.isEmpty, romanized.caseInsensitiveCompare(original) != .orderedSame {
+                            map[line.id] = romanized
+                        }
+                    }
+                } else {
+                    for line in chunk {
+                        let romanized = Self.localRomanize(line.text)
+                        let original = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !romanized.isEmpty, romanized.caseInsensitiveCompare(original) != .orderedSame {
+                            map[line.id] = romanized
+                        }
+                    }
+                }
+            }
+        }
+
+        romanizationCache[videoId] = map
+        return lines.map { line in
+            var copy = line
+            copy.romanizedText = map[line.id]
+            return copy
+        }
+    }
+
+    private func fetchGoogleRomanizationChunk(_ chunk: [LyricLine]) async -> [String]? {
+        let joined = chunk.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.joined(separator: "\n")
+        guard let encoded = joined.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=rm&q=\(encoded)") else {
+            return nil
         }
 
         do {
@@ -83,29 +133,106 @@ actor LyricsService {
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let json = try JSONSerialization.jsonObject(with: data) as? [Any],
                   let segments = json.first as? [[Any]] else {
-                return lines
+                return nil
             }
 
-            let fullTranslated = segments.compactMap { $0.first as? String }.joined()
-            let translatedParts = fullTranslated.components(separatedBy: "\n")
-
-            var map: [Int: String] = [:]
-            for (idx, line) in nonEmpty.enumerated() where idx < translatedParts.count {
-                let translated = translatedParts[idx].trimmingCharacters(in: .whitespacesAndNewlines)
-                if !translated.isEmpty && translated.caseInsensitiveCompare(line.text.trimmingCharacters(in: .whitespacesAndNewlines)) != .orderedSame {
-                    map[line.id] = translated
-                }
-            }
-
-            translationCache[cacheKey] = map
-            return lines.map { line in
-                var copy = line
-                copy.translatedText = map[line.id]
-                return copy
-            }
+            let fullRomanized = segments.compactMap { $0.count > 3 ? ($0[3] as? String) : nil }.joined()
+            let parts = fullRomanized.components(separatedBy: "\n")
+            guard parts.count == chunk.count else { return nil }
+            return parts
         } catch {
-            return lines
+            return nil
         }
+    }
+
+    private static func containsNonLatinLetters(_ text: String) -> Bool {
+        for scalar in text.unicodeScalars {
+            guard CharacterSet.letters.contains(scalar) else { continue }
+            if !isLatinLetter(scalar) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func isLatinLetter(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x0041...0x005A, // Basic Latin A-Z
+             0x0061...0x007A, // Basic Latin a-z
+             0x00C0...0x024F, // Latin-1 Supplement .. Latin Extended-B
+             0x1E00...0x1EFF, // Latin Extended Additional
+             0x2C60...0x2C7F, // Latin Extended-C
+             0xA720...0xA7FF, // Latin Extended-D
+             0xAB30...0xAB6F: // Latin Extended-E
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func containsJapaneseKana(_ text: String) -> Bool {
+        text.unicodeScalars.contains { (0x3040...0x30FF).contains($0.value) }
+    }
+
+    private static func localRomanize(_ text: String) -> String {
+        if containsJapaneseKana(text) {
+            return romanizeJapanese(text)
+        }
+        let mutable = NSMutableString(string: text) as CFMutableString
+        CFStringTransform(mutable, nil, kCFStringTransformToLatin, false)
+        CFStringTransform(mutable, nil, kCFStringTransformStripCombiningMarks, false)
+        return (mutable as String).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func romanizeJapanese(_ text: String) -> String {
+        let cfText = text as CFString
+        let totalLen = CFStringGetLength(cfText)
+        let locale = Locale(identifier: "ja") as CFLocale
+        let tokenizer = CFStringTokenizerCreate(
+            kCFAllocatorDefault,
+            cfText,
+            CFRangeMake(0, totalLen),
+            kCFStringTokenizerUnitWord,
+            locale
+        )
+        var parts: [String] = []
+        var cursor = 0
+        while CFStringTokenizerAdvanceToNextToken(tokenizer) != [] {
+            let range = CFStringTokenizerGetCurrentTokenRange(tokenizer)
+            if range.location > cursor,
+               let gap = CFStringCreateWithSubstring(
+                   kCFAllocatorDefault,
+                   cfText,
+                   CFRangeMake(cursor, range.location - cursor)
+               ) as String? {
+                parts.append(gap)
+            }
+            if let attr = CFStringTokenizerCopyCurrentTokenAttribute(
+                tokenizer,
+                kCFStringTokenizerAttributeLatinTranscription
+            ) as? String, !attr.isEmpty {
+                if let last = parts.last,
+                   let lastScalar = last.unicodeScalars.last,
+                   CharacterSet.letters.contains(lastScalar) {
+                    parts.append(" ")
+                }
+                parts.append(attr)
+            } else if let token = CFStringCreateWithSubstring(kCFAllocatorDefault, cfText, range) as String? {
+                parts.append(token)
+            }
+            cursor = range.location + range.length
+        }
+        if cursor < totalLen,
+           let tail = CFStringCreateWithSubstring(
+               kCFAllocatorDefault,
+               cfText,
+               CFRangeMake(cursor, totalLen - cursor)
+           ) as String? {
+            parts.append(tail)
+        }
+        return parts.joined()
+            .replacingOccurrences(of: "  ", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - LRCLIB

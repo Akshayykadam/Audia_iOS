@@ -45,8 +45,12 @@ final class HistoryView {
         remoteError = nil
         do {
             let json = try await InnerTubeClient.audiaShared.browse(browseId: "FEmusic_history")
-            let sections = Self.parseRemoteHistory(from: json)
-            remoteSections = sections
+            let rawSections = Self.parseRemoteHistory(from: json)
+            let filter = await db.fetchPodcastFilterSnapshot()
+            remoteSections = rawSections.compactMap { section in
+                let songsOnly = section.songs.filter { !filter.isPodcastSong($0) }
+                return songsOnly.isEmpty ? nil : (section.title, songsOnly)
+            }
         } catch {
             Log.historyView.error("Failed to load remote history: \(error)")
             remoteError = error
@@ -124,7 +128,8 @@ final class HistoryView {
             var songs: [SongItem] = []
             for itemDict in items {
                 guard let renderer = itemDict["musicResponsiveListItemRenderer"] as? [String: Any] else { continue }
-                if let song = SongItem.from(renderer) {
+                if YTItem.isPodcastEpisodeRenderer(renderer) { continue }
+                if let song = SongItem.from(renderer), !song.isPodcastEpisode {
                     songs.append(song)
                 }
             }

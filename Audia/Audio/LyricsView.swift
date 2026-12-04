@@ -6,10 +6,6 @@
 import SwiftUI
 
 struct LyricsScrollSection: View {
-    @Binding var showTranslation: Bool
-    @Binding var isTranslating: Bool
-    @Binding var hasLyrics: Bool
-
     @Environment(\.colorScheme) private var colorScheme
     @Bindable private var np = NowPlaying.shared
     private let player = PlayerController.shared
@@ -143,14 +139,6 @@ struct LyricsScrollSection: View {
         .task(id: np.videoId) {
             await loadLyricsForCurrentSong()
         }
-        .onChange(of: showTranslation) { _, newValue in
-            guard newValue, let vid = np.videoId, let current = result, !current.lines.isEmpty else { return }
-            if !current.lines.contains(where: { $0.translatedText != nil }) {
-                Task {
-                    await performTranslation(videoId: vid, lines: current.lines)
-                }
-            }
-        }
     }
 
     @ViewBuilder
@@ -172,11 +160,10 @@ struct LyricsScrollSection: View {
                 .font(.satoshi(size: 27, weight: .bold))
                 .lineSpacing(2)
                 .foregroundStyle(AudiaTheme.textPrimary.opacity(textOpacity))
-                .shadow(color: (isActive && colorScheme == .dark) ? .white.opacity(0.22) : .clear, radius: 10, y: 0)
                 .multilineTextAlignment(.leading)
 
-            if showTranslation, let translated = line.translatedText, !translated.isEmpty {
-                Text(translated)
+            if let romanized = line.romanizedText, !romanized.isEmpty {
+                Text(romanized)
                     .font(.satoshi(size: 16, weight: .medium))
                     .lineSpacing(1.5)
                     .foregroundStyle(AudiaTheme.textPrimary.opacity(isActive ? 0.78 : (isUserScrolling ? 0.5 : 0.3)))
@@ -188,7 +175,6 @@ struct LyricsScrollSection: View {
         .blur(radius: isUserScrolling ? 0 : blurRadius)
         .scaleEffect(isSynced ? (isActive ? 1.0 : 0.95) : 1.0, anchor: .leading)
         .animation(.spring(response: 0.55, dampingFraction: 0.84), value: activeLineIndex)
-        .animation(.easeInOut(duration: 0.25), value: showTranslation)
         .animation(.easeInOut(duration: 0.25), value: isUserScrolling)
         .contentShape(Rectangle())
         .onTapGesture {
@@ -205,7 +191,6 @@ struct LyricsScrollSection: View {
     private func loadLyricsForCurrentSong() async {
         guard let vid = np.videoId, !vid.isEmpty else {
             result = nil
-            hasLyrics = false
             return
         }
         isLoading = true
@@ -216,21 +201,18 @@ struct LyricsScrollSection: View {
             duration: np.duration
         )
         result = fetched
-        hasLyrics = (fetched?.lines.isEmpty == false)
         isLoading = false
 
-        if showTranslation, let fetched, !fetched.lines.isEmpty {
-            await performTranslation(videoId: vid, lines: fetched.lines)
+        if let fetched, !fetched.lines.isEmpty {
+            await performRomanization(videoId: vid, lines: fetched.lines)
         }
     }
 
-    private func performTranslation(videoId: String, lines: [LyricLine]) async {
-        isTranslating = true
-        let translated = await LyricsService.shared.translateLines(videoId: videoId, lines: lines)
+    private func performRomanization(videoId: String, lines: [LyricLine]) async {
+        let romanized = await LyricsService.shared.romanizeLines(videoId: videoId, lines: lines)
         if np.videoId == videoId, var current = result {
-            current.lines = translated
+            current.lines = romanized
             result = current
         }
-        isTranslating = false
     }
 }
