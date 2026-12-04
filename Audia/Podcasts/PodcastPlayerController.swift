@@ -159,6 +159,7 @@ final class PodcastPlayerController {
     private var cachedArtworkUrl: String?
     private var remoteCommandTargets: [Any] = []
     private var ownsRemoteCommands = false
+    private var wasPlayingBeforeInterruption = false
 
     private init() {
         playbackSpeed = UserDefaults.standard.double(forKey: "podcasts.playbackSpeed")
@@ -269,6 +270,7 @@ final class PodcastPlayerController {
     }
 
     func pauseForExternalSession() {
+        wasPlayingBeforeInterruption = false
         guard isPlaying || isActiveAudioSession else { return }
         isActiveAudioSession = false
         ownsRemoteCommands = false
@@ -579,15 +581,22 @@ final class PodcastPlayerController {
             object: nil,
             queue: .main
         ) { [weak self] notification in
-            guard let self, self.isActiveAudioSession,
+            guard let self,
                   let info = notification.userInfo,
                   let typeRaw = info[AVAudioSessionInterruptionTypeKey] as? UInt,
                   let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
-            if type == .began, self.isPlaying {
-                self.setPaused(true)
+            if type == .began {
+                let wasPlaying = self.isActiveAudioSession && self.isPlaying
+                self.wasPlayingBeforeInterruption = wasPlaying
+                if wasPlaying {
+                    self.setPaused(true)
+                }
             } else if type == .ended {
                 let optRaw = info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
-                if AVAudioSession.InterruptionOptions(rawValue: optRaw).contains(.shouldResume) {
+                let shouldResume = self.wasPlayingBeforeInterruption
+                    && AVAudioSession.InterruptionOptions(rawValue: optRaw).contains(.shouldResume)
+                self.wasPlayingBeforeInterruption = false
+                if shouldResume, self.isActiveAudioSession {
                     self.setPaused(false)
                 }
             }

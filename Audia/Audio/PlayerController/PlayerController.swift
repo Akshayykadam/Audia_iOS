@@ -400,6 +400,7 @@ extension PlayerController {
     }
 
     func pauseForExternalSession() {
+        wasPlayingBeforeInterruption = false
         guard playState.value == .playing || desiredPlaying else { return }
         desiredPlaying = false
         if useNativeAudio {
@@ -1197,25 +1198,25 @@ extension PlayerController {
         switch type {
         case .began:
             Log.player.info("AUDIO_INTERRUPTION began")
-            wasPlayingBeforeInterruption = desiredPlaying || playState.value == .playing
-            if playState.value == .playing {
+            let wasPlaying = playState.value == .playing
+            wasPlayingBeforeInterruption = wasPlaying
+            if wasPlaying {
                 Task { @MainActor in
                     self.setPaused(true)
-                    self.desiredPlaying = self.wasPlayingBeforeInterruption
                 }
             }
         case .ended:
             let optionsValue = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
-            let shouldResume = options.contains(.shouldResume) || wasPlayingBeforeInterruption
-            Log.player.info("AUDIO_INTERRUPTION ended")
+            let shouldResume = wasPlayingBeforeInterruption && options.contains(.shouldResume)
+            wasPlayingBeforeInterruption = false
+            Log.player.info("AUDIO_INTERRUPTION ended (shouldResume=\(shouldResume))")
             Task { @MainActor in
-                guard shouldResume else { return }
+                guard shouldResume, !PodcastPlayerController.shared.isActiveAudioSession else { return }
                 self.assertAudioSession()
                 if self.playState.value != .playing {
                     self.setPaused(false)
                 }
-                self.wasPlayingBeforeInterruption = false
             }
         @unknown default:
             break
