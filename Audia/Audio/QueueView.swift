@@ -49,6 +49,13 @@ struct QueueView<ProgressSlider: View>: View {
 
     @State private var playlistSheetSong: SongItem?
 
+    private var adaptiveButtonTint: Color {
+        if np.videoId != nil, let primary = np.dominantColors.first, primary != Color.black {
+            return primary.opacity(0.32)
+        }
+        return Color.white.opacity(0.14)
+    }
+
     var body: some View {
         queueContent
             .simultaneousGesture(backSwipeGesture)
@@ -228,7 +235,7 @@ struct QueueView<ProgressSlider: View>: View {
                         .foregroundStyle(liked ? Color.red : AudiaTheme.textPrimary)
                         .frame(width: 38, height: 38)
                         .contentShape(Circle())
-                        .audiaGlassCircle(isActive: false)
+                        .audiaGlassCircle(isActive: false, tint: adaptiveButtonTint)
                 }
                 .buttonStyle(BouncyScaleButtonStyle(scale: 0.9))
                 .accessibilityLabel(liked ? "Unlike" : "Like")
@@ -244,7 +251,7 @@ struct QueueView<ProgressSlider: View>: View {
                         .foregroundStyle(AudiaTheme.textPrimary)
                         .frame(width: 38, height: 38)
                         .contentShape(Circle())
-                        .audiaGlassCircle(isActive: false)
+                        .audiaGlassCircle(isActive: false, tint: adaptiveButtonTint)
                 }
                 .buttonStyle(BouncyScaleButtonStyle(scale: 0.9))
                 .accessibilityLabel("Minimize queue")

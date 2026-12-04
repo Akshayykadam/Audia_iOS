@@ -52,6 +52,13 @@ struct FullPlayerView: View {
     @State private var isResolvingArtist = false
     @State private var artworkEntryOffset: CGFloat = 0
 
+    private var adaptiveButtonTint: Color {
+        if np.videoId != nil, let primary = np.dominantColors.first, primary != Color.black {
+            return primary.opacity(0.32)
+        }
+        return Color.white.opacity(0.14)
+    }
+
     var body: some View {
         GeometryReader { geometry in
             let horizontalPadding: CGFloat = geometry.size.width < 375 ? 24 : 32
@@ -190,7 +197,7 @@ struct FullPlayerView: View {
                     .foregroundStyle(AudiaTheme.textPrimary)
                     .frame(width: 40, height: 40)
                     .contentShape(Circle())
-                    .audiaGlassCircle(isActive: false)
+                    .audiaGlassCircle(isActive: false, tint: adaptiveButtonTint)
             }
             .buttonStyle(BouncyScaleButtonStyle(scale: 0.88))
 
@@ -209,7 +216,7 @@ struct FullPlayerView: View {
                         .foregroundStyle(AudiaTheme.textPrimary)
                         .frame(width: 40, height: 40)
                         .contentShape(Circle())
-                        .audiaGlassCircle(isActive: false)
+                        .audiaGlassCircle(isActive: false, tint: adaptiveButtonTint)
                 }
                 .buttonStyle(BouncyScaleButtonStyle(scale: 0.88))
                 .accessibilityLabel("Lyrics")
@@ -223,7 +230,7 @@ struct FullPlayerView: View {
                         .foregroundStyle(AudiaTheme.textPrimary)
                         .frame(width: 40, height: 40)
                         .contentShape(Circle())
-                        .audiaGlassCircle(isActive: false)
+                        .audiaGlassCircle(isActive: false, tint: adaptiveButtonTint)
                 }
                 .buttonStyle(BouncyScaleButtonStyle(scale: 0.88))
                 .accessibilityLabel("More options")
@@ -321,7 +328,7 @@ struct FullPlayerView: View {
                 .foregroundStyle(AudiaTheme.textPrimary)
                 .frame(width: 40, height: 40)
                 .contentShape(Circle())
-                .audiaGlassCircle(isActive: true)
+                .audiaGlassCircle(isActive: true, tint: adaptiveButtonTint)
         }
         .buttonStyle(BouncyScaleButtonStyle(scale: 0.88))
         .accessibilityLabel("Hide lyrics")
