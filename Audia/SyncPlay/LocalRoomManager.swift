@@ -213,7 +213,7 @@ final class LocalRoomManager: @unchecked Sendable {
             ))
             room.broadcast(.participantJoined(participant: record.participant), excludeConnectionId: conn.connectionId)
 
-        case .syncState(let currentTrack, let isPlaying, let positionMs, let speed):
+        case .syncState(let currentTrack, let isPlaying, let positionMs, let speed, let currentIndex):
             guard let (room, participantId) = getRoomAndParticipantLocked(conn: conn),
                   room.hostId == participantId else { return }
             let now = TimeSyncEngine.currentEpochMs()
@@ -222,7 +222,8 @@ final class LocalRoomManager: @unchecked Sendable {
                 isPlaying: isPlaying,
                 positionMs: positionMs,
                 speed: speed,
-                serverTimestampMs: now
+                serverTimestampMs: now,
+                currentIndex: currentIndex
             )
             room.broadcast(
                 .syncState(
@@ -230,7 +231,8 @@ final class LocalRoomManager: @unchecked Sendable {
                     isPlaying: isPlaying,
                     positionMs: positionMs,
                     serverTimestampMs: now,
-                    speed: speed
+                    speed: speed,
+                    currentIndex: currentIndex
                 ),
                 excludeConnectionId: conn.connectionId
             )
@@ -331,6 +333,11 @@ final class LocalRoomManager: @unchecked Sendable {
               let room = rooms[mapping.roomCode],
               let record = room.participants[mapping.participantId] else { return }
 
+        // Ignore stale socket close if participant already reconnected on a newer socket
+        if let currentConn = record.connection, currentConn.connectionId != conn.connectionId {
+            return
+        }
+
         record.connection = nil
         record.participant.isOffline = true
         room.broadcast(.participantOffline(participantId: mapping.participantId))
@@ -359,7 +366,11 @@ final class LocalRoomManager: @unchecked Sendable {
     private func leaveCurrentRoomLocked(conn: any LocalClientConnection) {
         guard let mapping = connectionToRoomMap.removeValue(forKey: conn.connectionId),
               let room = rooms[mapping.roomCode],
-              let record = room.participants.removeValue(forKey: mapping.participantId) else { return }
+              let existing = room.participants[mapping.participantId] else { return }
+        if let currentConn = existing.connection, currentConn.connectionId != conn.connectionId {
+            return
+        }
+        guard let record = room.participants.removeValue(forKey: mapping.participantId) else { return }
         record.disconnectWorkItem?.cancel()
 
         if room.participants.isEmpty {

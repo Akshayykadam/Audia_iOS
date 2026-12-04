@@ -47,6 +47,20 @@ struct SyncTrack: Codable, Equatable, Sendable {
         )
     }
 
+    @MainActor
+    static func fromSongItem(_ song: SongItem, streamUrl: String? = nil) -> SyncTrack {
+        let artistStr = song.artists.map(\.name).joined(separator: ", ")
+        return SyncTrack(
+            id: song.videoId,
+            title: song.title,
+            artist: artistStr,
+            album: song.album,
+            durationMs: Int64(max(0, song.duration)) * 1000,
+            thumbnailUrl: song.thumbnailUrl ?? ArtworkURLs.fallback(for: song.videoId),
+            streamUrl: streamUrl
+        )
+    }
+
     func toSongItem() -> SongItem {
         let parsedArtists = artist
             .split(separator: ",")
@@ -89,19 +103,32 @@ struct SyncPlaybackState: Codable, Equatable, Sendable {
     var positionMs: Int64
     var speed: Float
     var serverTimestampMs: Int64
+    var currentIndex: Int
 
     init(
         currentTrack: SyncTrack? = nil,
         isPlaying: Bool = false,
         positionMs: Int64 = 0,
         speed: Float = 1.0,
-        serverTimestampMs: Int64 = 0
+        serverTimestampMs: Int64 = 0,
+        currentIndex: Int = -1
     ) {
         self.currentTrack = currentTrack
         self.isPlaying = isPlaying
         self.positionMs = positionMs
         self.speed = speed
         self.serverTimestampMs = serverTimestampMs
+        self.currentIndex = currentIndex
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        currentTrack = try container.decodeIfPresent(SyncTrack.self, forKey: .currentTrack)
+        isPlaying = try container.decodeIfPresent(Bool.self, forKey: .isPlaying) ?? false
+        positionMs = try container.decodeIfPresent(Int64.self, forKey: .positionMs) ?? 0
+        speed = try container.decodeIfPresent(Float.self, forKey: .speed) ?? 1.0
+        serverTimestampMs = try container.decodeIfPresent(Int64.self, forKey: .serverTimestampMs) ?? 0
+        currentIndex = try container.decodeIfPresent(Int.self, forKey: .currentIndex) ?? -1
     }
 }
 

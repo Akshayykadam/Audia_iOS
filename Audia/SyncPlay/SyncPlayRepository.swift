@@ -120,9 +120,10 @@ final class SyncPlayRepository {
         currentTrack: SyncTrack?,
         isPlaying: Bool,
         positionMs: Int64,
-        speed: Float = 1.0
+        speed: Float = 1.0,
+        currentIndex: Int = -1
     ) {
-        client.send(.syncState(currentTrack: currentTrack, isPlaying: isPlaying, positionMs: positionMs, speed: speed))
+        client.send(.syncState(currentTrack: currentTrack, isPlaying: isPlaying, positionMs: positionMs, speed: speed, currentIndex: currentIndex))
     }
 
     func broadcastPlaybackCommand(
@@ -273,14 +274,15 @@ final class SyncPlayRepository {
             currentSession = current
             onSessionChanged?(current)
 
-        case .syncState(let currentTrack, let isPlaying, let positionMs, let serverTimestampMs, let speed):
+        case .syncState(let currentTrack, let isPlaying, let positionMs, let serverTimestampMs, let speed, let currentIndex):
             guard var current = currentSession else { return }
             current.playbackState = SyncPlaybackState(
                 currentTrack: currentTrack,
                 isPlaying: isPlaying,
                 positionMs: positionMs,
                 speed: speed,
-                serverTimestampMs: serverTimestampMs
+                serverTimestampMs: serverTimestampMs,
+                currentIndex: currentIndex
             )
             currentSession = current
             onSessionChanged?(current)

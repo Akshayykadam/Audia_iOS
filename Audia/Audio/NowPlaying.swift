@@ -181,6 +181,11 @@ final class NowPlaying {
         if !queueSongs.isEmpty {
             WidgetBridge.shared.syncRecentSongs(queueSongs)
         }
+        if SyncPlayManager.shared.session != nil,
+           SyncPlayManager.shared.isHost,
+           !SyncPlayManager.shared.isApplyingRemoteCommand {
+            SyncPlayManager.shared.onHostQueueChanged()
+        }
         guard SettingsStore.shared.persistQueue else { return }
         if queueSongs.isEmpty {
             UserDefaults.standard.removeObject(forKey: Self.queueKey)

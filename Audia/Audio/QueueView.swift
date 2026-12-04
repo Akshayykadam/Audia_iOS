@@ -10,7 +10,33 @@ import SwiftUI
 struct QueueView<ProgressSlider: View>: View {
     private let np = NowPlaying.shared
     private let player = PlayerController.shared
+    private let syncPlay = SyncPlayManager.shared
     @ObservedObject private var likeStore = LikeStore.shared
+
+    private var isSyncGuest: Bool {
+        syncPlay.session != nil && !syncPlay.isHost
+    }
+
+    private var syncHostName: String {
+        syncPlay.participants.first(where: { $0.isHost })?.name ?? "Host"
+    }
+
+    private var syncQueueTracks: [SyncTrack] {
+        let q = syncPlay.session?.queue ?? []
+        if !q.isEmpty { return q }
+        if let current = syncPlay.session?.playbackState.currentTrack { return [current] }
+        return []
+    }
+
+    private var syncActiveIndex: Int {
+        let tracks = syncQueueTracks
+        let activeId = syncPlay.session?.playbackState.currentTrack?.id
+        let reported = syncPlay.session?.playbackState.currentIndex ?? -1
+        if tracks.indices.contains(reported), tracks[reported].id == activeId {
+            return reported
+        }
+        return tracks.firstIndex(where: { $0.id == activeId }) ?? 0
+    }
 
     @Binding var showQueue: Bool
     @Binding var isShuffleOn: Bool
@@ -78,7 +104,15 @@ struct QueueView<ProgressSlider: View>: View {
             )
 
             List {
-                if upcomingSongs.isEmpty {
+                if isSyncGuest {
+                    if syncQueueTracks.isEmpty {
+                        emptyUpcomingView
+                    } else {
+                        ForEach(Array(syncQueueTracks.enumerated()), id: \.offset) { index, track in
+                            syncGuestRow(track: track, index: index)
+                        }
+                    }
+                } else if upcomingSongs.isEmpty {
                     emptyUpcomingView
                 } else {
                     ForEach(Array(upcomingSongs.enumerated()), id: \.offset) { localIndex, song in
@@ -236,51 +270,63 @@ struct QueueView<ProgressSlider: View>: View {
     private var playingNextHeader: some View {
         HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Playing Next")
-                    .font(.satoshi(size: 17, weight: .bold))
-                    .foregroundStyle(AudiaTheme.textPrimary)
+                if isSyncGuest {
+                    Text("\(syncHostName)'s Playlist")
+                        .font(.satoshi(size: 17, weight: .bold))
+                        .foregroundStyle(AudiaTheme.textPrimary)
 
-                Text(upcomingSongsCount > 0 ? "\(upcomingSongsCount) \(upcomingSongsCount == 1 ? "song" : "songs")" : "No upcoming songs")
-                    .font(.satoshi(size: 13, weight: .medium))
-                    .foregroundStyle(Color.primary.opacity(0.60))
+                    Text("\(syncQueueTracks.count) \(syncQueueTracks.count == 1 ? "song" : "songs") • Listen Together")
+                        .font(.satoshi(size: 13, weight: .medium))
+                        .foregroundStyle(Color.primary.opacity(0.60))
+                } else {
+                    Text("Playing Next")
+                        .font(.satoshi(size: 17, weight: .bold))
+                        .foregroundStyle(AudiaTheme.textPrimary)
+
+                    Text(upcomingSongsCount > 0 ? "\(upcomingSongsCount) \(upcomingSongsCount == 1 ? "song" : "songs")" : "No upcoming songs")
+                        .font(.satoshi(size: 13, weight: .medium))
+                        .foregroundStyle(Color.primary.opacity(0.60))
+                }
             }
 
             Spacer()
 
-            HStack(spacing: 8) {
-                Button {
-                    Haptics.selection()
-                    isShuffleOn.toggle()
-                } label: {
-                    modeToggleLabel(systemName: "shuffle", isActive: isShuffleOn)
-                }
-                .buttonStyle(BouncyScaleButtonStyle(scale: 0.9))
-                .accessibilityLabel("Shuffle")
-
-                Button {
-                    Haptics.selection()
-                    np.cyclePlaybackMode()
-                } label: {
-                    modeToggleLabel(systemName: repeatIconName, isActive: isRepeatActive)
-                }
-                .buttonStyle(BouncyScaleButtonStyle(scale: 0.9))
-                .accessibilityLabel("Repeat")
-
-                if upcomingSongsCount > 0 {
+            if !isSyncGuest {
+                HStack(spacing: 8) {
                     Button {
-                        Haptics.soft()
-                        withAnimation(.spring(response: 0.3)) {
-                            clearUpcomingQueue()
-                        }
+                        Haptics.selection()
+                        isShuffleOn.toggle()
                     } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(Color.primary.opacity(0.72))
-                            .frame(width: 34, height: 30)
-                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        modeToggleLabel(systemName: "shuffle", isActive: isShuffleOn)
                     }
                     .buttonStyle(BouncyScaleButtonStyle(scale: 0.9))
-                    .accessibilityLabel("Clear upcoming queue")
+                    .accessibilityLabel("Shuffle")
+
+                    Button {
+                        Haptics.selection()
+                        np.cyclePlaybackMode()
+                    } label: {
+                        modeToggleLabel(systemName: repeatIconName, isActive: isRepeatActive)
+                    }
+                    .buttonStyle(BouncyScaleButtonStyle(scale: 0.9))
+                    .accessibilityLabel("Repeat")
+
+                    if upcomingSongsCount > 0 {
+                        Button {
+                            Haptics.soft()
+                            withAnimation(.spring(response: 0.3)) {
+                                clearUpcomingQueue()
+                            }
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Color.primary.opacity(0.72))
+                                .frame(width: 34, height: 30)
+                                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                        .buttonStyle(BouncyScaleButtonStyle(scale: 0.9))
+                        .accessibilityLabel("Clear upcoming queue")
+                    }
                 }
             }
         }
@@ -301,6 +347,14 @@ struct QueueView<ProgressSlider: View>: View {
 
     // MARK: - Transport Footer
 
+    private var canTransportPrevious: Bool {
+        isSyncGuest ? (syncPlay.canControlPlayback && syncActiveIndex > 0) : np.hasPrevious
+    }
+
+    private var canTransportNext: Bool {
+        isSyncGuest ? (syncPlay.canControlPlayback && syncActiveIndex + 1 < syncQueueTracks.count) : np.hasNext
+    }
+
     private var queueTransportFooter: some View {
         HStack(spacing: 48) {
             Button {
@@ -309,11 +363,11 @@ struct QueueView<ProgressSlider: View>: View {
             } label: {
                 Image(systemName: "backward.fill")
                     .font(.system(size: 26, weight: .semibold))
-                    .foregroundStyle(np.hasPrevious ? AudiaTheme.textPrimary : AudiaTheme.textPrimary.opacity(0.32))
+                    .foregroundStyle(canTransportPrevious ? AudiaTheme.textPrimary : AudiaTheme.textPrimary.opacity(0.32))
                     .frame(width: 44, height: 44)
                     .contentShape(Circle())
             }
-            .disabled(!np.hasPrevious)
+            .disabled(!canTransportPrevious)
             .buttonStyle(BouncyScaleButtonStyle(scale: 0.88))
             .accessibilityLabel("Previous")
 
@@ -336,11 +390,11 @@ struct QueueView<ProgressSlider: View>: View {
             } label: {
                 Image(systemName: "forward.fill")
                     .font(.system(size: 26, weight: .semibold))
-                    .foregroundStyle(np.hasNext ? AudiaTheme.textPrimary : AudiaTheme.textPrimary.opacity(0.32))
+                    .foregroundStyle(canTransportNext ? AudiaTheme.textPrimary : AudiaTheme.textPrimary.opacity(0.32))
                     .frame(width: 44, height: 44)
                     .contentShape(Circle())
             }
-            .disabled(!np.hasNext)
+            .disabled(!canTransportNext)
             .buttonStyle(BouncyScaleButtonStyle(scale: 0.88))
             .accessibilityLabel("Next")
         }
@@ -351,6 +405,32 @@ struct QueueView<ProgressSlider: View>: View {
     private var upcomingSongs: [SongItem] {
         guard np.queueSongs.indices.contains(np.queueIndex + 1) else { return [] }
         return Array(np.queueSongs[(np.queueIndex + 1)...])
+    }
+
+    private func syncGuestRow(track: SyncTrack, index: Int) -> some View {
+        let isCurrent = index == syncActiveIndex
+        let isPlayed = index < syncActiveIndex
+        return Button {
+            guard syncPlay.canControlPlayback else { return }
+            if isCurrent {
+                Haptics.light()
+                player.togglePlayPause()
+            } else {
+                Haptics.playTrack()
+                _ = syncPlay.handleUserPlayQueueIndex(index)
+            }
+        } label: {
+            QueueSongRow(
+                song: track.toSongItem(),
+                isCurrent: isCurrent,
+                isPlayed: isPlayed,
+                showDragHandle: false
+            )
+        }
+        .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(isCurrent ? Color.white.opacity(0.08) : Color.clear)
+        .listRowSeparator(.hidden)
     }
 
     private func upcomingRow(song: SongItem, localIndex: Int) -> some View {
@@ -454,6 +534,7 @@ struct QueueSongRow: View {
     let song: SongItem
     var isCurrent = false
     var isPlayed = false
+    var showDragHandle = true
 
     var body: some View {
         HStack(spacing: 12) {
@@ -464,7 +545,7 @@ struct QueueSongRow: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(song.title)
-                    .font(.satoshi(size: 16, weight: .semibold))
+                    .font(.satoshi(size: 16, weight: isCurrent ? .bold : .semibold))
                     .foregroundStyle(titleColor)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -481,10 +562,17 @@ struct QueueSongRow: View {
 
             Spacer()
 
-            Image(systemName: "line.3.horizontal")
-                .font(.satoshi(size: 16, weight: .regular))
-                .foregroundStyle(Color.primary.opacity(0.35))
-                .padding(.leading, 6)
+            if isCurrent {
+                Image(systemName: "speaker.wave.2.fill")
+                    .font(.satoshi(size: 14, weight: .semibold))
+                    .foregroundStyle(AudiaTheme.textPrimary)
+                    .padding(.leading, 6)
+            } else if showDragHandle {
+                Image(systemName: "line.3.horizontal")
+                    .font(.satoshi(size: 16, weight: .regular))
+                    .foregroundStyle(Color.primary.opacity(0.35))
+                    .padding(.leading, 6)
+            }
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 7)

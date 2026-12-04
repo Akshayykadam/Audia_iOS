@@ -12,7 +12,7 @@ enum ClientSyncMessage: Sendable {
     case reconnect(roomCode: String, participantId: String, sessionToken: String)
     case leaveRoom
     case endSession
-    case syncState(currentTrack: SyncTrack?, isPlaying: Bool, positionMs: Int64, speed: Float)
+    case syncState(currentTrack: SyncTrack?, isPlaying: Bool, positionMs: Int64, speed: Float, currentIndex: Int)
     case playbackCommand(command: String, positionMs: Int64?, scheduledAtMs: Int64?)
     case queueUpdate(queue: [SyncTrack])
     case settingsUpdate(settings: SyncRoomSettings)
@@ -39,6 +39,7 @@ extension ClientSyncMessage: Codable {
         case queue
         case isSynced
         case latencyMs
+        case currentIndex
     }
 
     func encode(to encoder: Encoder) throws {
@@ -64,12 +65,13 @@ extension ClientSyncMessage: Codable {
             try container.encode("LEAVE_ROOM", forKey: .type)
         case .endSession:
             try container.encode("END_SESSION", forKey: .type)
-        case .syncState(let currentTrack, let isPlaying, let positionMs, let speed):
+        case .syncState(let currentTrack, let isPlaying, let positionMs, let speed, let currentIndex):
             try container.encode("SYNC_STATE", forKey: .type)
             try container.encodeIfPresent(currentTrack, forKey: .currentTrack)
             try container.encode(isPlaying, forKey: .isPlaying)
             try container.encode(positionMs, forKey: .positionMs)
             try container.encode(speed, forKey: .speed)
+            try container.encode(currentIndex, forKey: .currentIndex)
         case .playbackCommand(let command, let positionMs, let scheduledAtMs):
             try container.encode("PLAYBACK_COMMAND", forKey: .type)
             try container.encode(command, forKey: .command)
@@ -122,7 +124,8 @@ extension ClientSyncMessage: Codable {
                 currentTrack: try container.decodeIfPresent(SyncTrack.self, forKey: .currentTrack),
                 isPlaying: try container.decode(Bool.self, forKey: .isPlaying),
                 positionMs: try container.decode(Int64.self, forKey: .positionMs),
-                speed: try container.decodeIfPresent(Float.self, forKey: .speed) ?? 1.0
+                speed: try container.decodeIfPresent(Float.self, forKey: .speed) ?? 1.0,
+                currentIndex: try container.decodeIfPresent(Int.self, forKey: .currentIndex) ?? -1
             )
         case "PLAYBACK_COMMAND":
             self = .playbackCommand(
@@ -157,7 +160,7 @@ enum ServerSyncMessage: Sendable {
     case participantLeft(participantId: String, participantName: String, newHostId: String?)
     case participantKicked(reason: String)
     case participantSyncUpdate(participantId: String, isSynced: Bool, latencyMs: Int64?)
-    case syncState(currentTrack: SyncTrack?, isPlaying: Bool, positionMs: Int64, serverTimestampMs: Int64, speed: Float)
+    case syncState(currentTrack: SyncTrack?, isPlaying: Bool, positionMs: Int64, serverTimestampMs: Int64, speed: Float, currentIndex: Int)
     case playbackCommand(command: String, positionMs: Int64?, scheduledAtMs: Int64?, executedBy: String)
     case queueUpdate(queue: [SyncTrack], updatedBy: String)
     case settingsUpdated(settings: SyncRoomSettings)
@@ -194,6 +197,7 @@ extension ServerSyncMessage: Codable {
         case settings
         case code
         case message
+        case currentIndex
     }
 
     func encode(to encoder: Encoder) throws {
@@ -241,13 +245,14 @@ extension ServerSyncMessage: Codable {
             try container.encode(participantId, forKey: .participantId)
             try container.encode(isSynced, forKey: .isSynced)
             try container.encodeIfPresent(latencyMs, forKey: .latencyMs)
-        case .syncState(let currentTrack, let isPlaying, let positionMs, let serverTimestampMs, let speed):
+        case .syncState(let currentTrack, let isPlaying, let positionMs, let serverTimestampMs, let speed, let currentIndex):
             try container.encode("SYNC_STATE", forKey: .type)
             try container.encodeIfPresent(currentTrack, forKey: .currentTrack)
             try container.encode(isPlaying, forKey: .isPlaying)
             try container.encode(positionMs, forKey: .positionMs)
             try container.encode(serverTimestampMs, forKey: .serverTimestampMs)
             try container.encode(speed, forKey: .speed)
+            try container.encode(currentIndex, forKey: .currentIndex)
         case .playbackCommand(let command, let positionMs, let scheduledAtMs, let executedBy):
             try container.encode("PLAYBACK_COMMAND", forKey: .type)
             try container.encode(command, forKey: .command)
@@ -326,7 +331,8 @@ extension ServerSyncMessage: Codable {
                 isPlaying: try container.decode(Bool.self, forKey: .isPlaying),
                 positionMs: try container.decode(Int64.self, forKey: .positionMs),
                 serverTimestampMs: try container.decode(Int64.self, forKey: .serverTimestampMs),
-                speed: try container.decodeIfPresent(Float.self, forKey: .speed) ?? 1.0
+                speed: try container.decodeIfPresent(Float.self, forKey: .speed) ?? 1.0,
+                currentIndex: try container.decodeIfPresent(Int.self, forKey: .currentIndex) ?? -1
             )
         case "PLAYBACK_COMMAND":
             self = .playbackCommand(

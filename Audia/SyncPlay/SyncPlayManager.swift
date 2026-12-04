@@ -51,6 +51,8 @@ final class SyncPlayManager {
     private var localServerStopTask: Task<Void, Never>?
 
     private var lastAppliedTrackId: String?
+    private var lastAppliedPlaybackState: SyncPlaybackState?
+    private var lastBroadcastQueueIds: [String] = []
     private var wasHostSession = false
     private var userInitiatedTermination = false
     private var isEndingLocalSession = false
@@ -363,9 +365,31 @@ final class SyncPlayManager {
         return true
     }
 
+    func handleUserPlayQueueIndex(_ index: Int) -> Bool {
+        guard session != nil, index >= 0 else { return false }
+        cancelPendingScheduledPlay()
+        if repository.isHost() {
+            guard NowPlaying.shared.queueSongs.indices.contains(index) else { return false }
+            NowPlaying.shared.lastManualSkipTime = Date()
+            NowPlaying.shared.queueIndex = index
+            NowPlaying.shared.playCurrentSong(logContext: "SyncPlay host queue tap", manageResolvingFlag: false)
+            return true
+        }
+        if canControlPlayback {
+            repository.broadcastPlaybackCommand(command: "PLAY_TRACK", positionMs: Int64(index))
+        }
+        return true
+    }
+
     func onHostTrackChanged() {
         guard session != nil, repository.isHost(), !isApplyingRemoteCommand else { return }
         broadcastHostState()
+        broadcastHostQueue()
+    }
+
+    func onHostQueueChanged() {
+        guard session != nil, repository.isHost(), !isApplyingRemoteCommand else { return }
+        broadcastHostQueue()
     }
 
     func onHostPlaybackStateChanged(isPlaying: Bool) {
@@ -388,6 +412,8 @@ final class SyncPlayManager {
             cancelPendingScheduledPlay()
             driftCorrector.reset(player: PlayerController.shared)
             lastAppliedTrackId = nil
+            lastAppliedPlaybackState = nil
+            lastBroadcastQueueIds = []
             return
         }
 
@@ -404,10 +430,15 @@ final class SyncPlayManager {
                 )
             }
             stopGuestSync()
-            startHostBroadcast()
+            if hostBroadcastTask == nil {
+                startHostBroadcast()
+            }
         } else {
             stopHostBroadcast()
-            applyGuestSessionState(s)
+            if s.playbackState != lastAppliedPlaybackState {
+                lastAppliedPlaybackState = s.playbackState
+                applyGuestSessionState(s)
+            }
             if guestSyncTask == nil {
                 startGuestSync()
             }
@@ -470,6 +501,7 @@ final class SyncPlayManager {
     private func startHostBroadcast() {
         hostBroadcastTask?.cancel()
         broadcastHostState()
+        broadcastHostQueue(force: true)
         hostBroadcastTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(2500))
@@ -479,6 +511,29 @@ final class SyncPlayManager {
                 }
             }
         }
+    }
+
+    private func broadcastHostQueue(force: Bool = false) {
+        guard repository.isHost(), session != nil else { return }
+        let songs = NowPlaying.shared.queueSongs
+        let currentIds = songs.map(\.videoId)
+        if !force && currentIds == lastBroadcastQueueIds {
+            return
+        }
+        lastBroadcastQueueIds = currentIds
+
+        let isLocal = isLocalHosting
+        let port = localServer.boundPort
+        let hostIp = isLocal ? (NetworkUtils.getLocalIpAddress() ?? "127.0.0.1") : "127.0.0.1"
+
+        let tracks = songs.map { song -> SyncTrack in
+            var streamUrl: String?
+            if isLocal && port > 0 && hostIp != "127.0.0.1" && localAudioCache.contains(song.videoId) {
+                streamUrl = "http://\(hostIp):\(port)/audio/\(song.videoId)"
+            }
+            return SyncTrack.fromSongItem(song, streamUrl: streamUrl)
+        }
+        repository.broadcastQueue(tracks)
     }
 
     private func stopHostBroadcast() {
@@ -526,7 +581,8 @@ final class SyncPlayManager {
             currentTrack: syncTrack,
             isPlaying: isPlaying,
             positionMs: posMs,
-            speed: Float(player.currentSpeed)
+            speed: Float(player.currentSpeed),
+            currentIndex: NowPlaying.shared.queueIndex
         )
     }
 
@@ -741,6 +797,18 @@ final class SyncPlayManager {
                 cancelPendingScheduledPlay()
                 isApplyingRemoteCommand = false
                 NowPlaying.shared.playPrevious()
+            }
+
+        case "PLAY_TRACK":
+            if repository.isHost(), let positionMs {
+                let idx = Int(positionMs)
+                if NowPlaying.shared.queueSongs.indices.contains(idx) {
+                    cancelPendingScheduledPlay()
+                    isApplyingRemoteCommand = false
+                    NowPlaying.shared.lastManualSkipTime = Date()
+                    NowPlaying.shared.queueIndex = idx
+                    NowPlaying.shared.playCurrentSong(logContext: "SyncPlay PLAY_TRACK", manageResolvingFlag: false)
+                }
             }
 
         default:
