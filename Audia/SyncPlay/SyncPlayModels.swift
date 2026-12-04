@@ -32,6 +32,17 @@ struct SyncTrack: Codable, Equatable, Sendable {
         self.streamUrl = streamUrl
     }
 
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        artist = try container.decodeIfPresent(String.self, forKey: .artist) ?? ""
+        album = try container.decodeIfPresent(String.self, forKey: .album)
+        durationMs = try container.decodeIfPresent(Int64.self, forKey: .durationMs) ?? 0
+        thumbnailUrl = try container.decodeIfPresent(String.self, forKey: .thumbnailUrl)
+        streamUrl = try container.decodeIfPresent(String.self, forKey: .streamUrl)
+    }
+
     @MainActor
     static func fromNowPlaying(_ np: NowPlaying) -> SyncTrack? {
         guard let videoId = np.videoId, !videoId.isEmpty else { return nil }
@@ -94,6 +105,13 @@ struct SyncRoomSettings: Codable, Equatable, Sendable {
         self.guestControlAllowed = guestControlAllowed
         self.guestQueueAllowed = guestQueueAllowed
         self.maxParticipants = maxParticipants
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        guestControlAllowed = try container.decodeIfPresent(Bool.self, forKey: .guestControlAllowed) ?? false
+        guestQueueAllowed = try container.decodeIfPresent(Bool.self, forKey: .guestQueueAllowed) ?? true
+        maxParticipants = try container.decodeIfPresent(Int.self, forKey: .maxParticipants) ?? 50
     }
 }
 

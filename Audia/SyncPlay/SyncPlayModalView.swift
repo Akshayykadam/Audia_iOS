@@ -19,6 +19,7 @@ struct SyncPlayModalView: View {
     @State private var isEditingName = false
     @State private var showQRScanner = false
     @State private var copiedCode = false
+    @State private var isResolvingJoin = false
 
     private var effectiveAccent: Color {
         settings.accentName == AccentPreset.all.first?.name ? AudiaTheme.primary : settings.accentColor
@@ -51,7 +52,7 @@ struct SyncPlayModalView: View {
     }
 
     private var isConnecting: Bool {
-        if syncPlay.isStartingLocalHost { return true }
+        if syncPlay.isStartingLocalHost || isResolvingJoin { return true }
         switch syncPlay.connectionState {
         case .connecting, .reconnecting: return true
         default: return false
@@ -85,13 +86,21 @@ struct SyncPlayModalView: View {
         }
         .sheet(isPresented: $showQRScanner) {
             SyncPlayQRScannerSheet { code, scannedServer in
-                let targetServer = scannedServer ?? settings.syncPlayServerUrl
                 let name = settings.syncPlayGuestName.trimmingCharacters(in: .whitespacesAndNewlines)
-                syncPlay.join(
-                    serverUrl: targetServer,
-                    roomCode: code,
-                    guestName: name.isEmpty ? "Listener" : name
-                )
+                let guestName = name.isEmpty ? "Listener" : name
+                if let scannedServer, !scannedServer.isEmpty {
+                    syncPlay.join(serverUrl: scannedServer, roomCode: code, guestName: guestName)
+                } else {
+                    isResolvingJoin = true
+                    Task { @MainActor in
+                        let targetServer = await syncPlay.resolveJoinServerUrl(
+                            for: code,
+                            defaultServerUrl: settings.syncPlayServerUrl
+                        )
+                        isResolvingJoin = false
+                        syncPlay.join(serverUrl: targetServer, roomCode: code, guestName: guestName)
+                    }
+                }
             }
         }
     }
@@ -390,11 +399,20 @@ struct SyncPlayModalView: View {
                         let parsed = SyncPlayQRScannerSheet.parseQRPayload(raw)
                         if !parsed.roomCode.isEmpty {
                             let name = settings.syncPlayGuestName.trimmingCharacters(in: .whitespacesAndNewlines)
-                            syncPlay.join(
-                                serverUrl: parsed.serverUrl ?? settings.syncPlayServerUrl,
-                                roomCode: parsed.roomCode,
-                                guestName: name.isEmpty ? "Listener" : name
-                            )
+                            let guestName = name.isEmpty ? "Listener" : name
+                            if let parsedServer = parsed.serverUrl, !parsedServer.isEmpty {
+                                syncPlay.join(serverUrl: parsedServer, roomCode: parsed.roomCode, guestName: guestName)
+                            } else {
+                                isResolvingJoin = true
+                                Task { @MainActor in
+                                    let targetServer = await syncPlay.resolveJoinServerUrl(
+                                        for: parsed.roomCode,
+                                        defaultServerUrl: settings.syncPlayServerUrl
+                                    )
+                                    isResolvingJoin = false
+                                    syncPlay.join(serverUrl: targetServer, roomCode: parsed.roomCode, guestName: guestName)
+                                }
+                            }
                         } else {
                             roomCodeInput = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
                         }
@@ -428,11 +446,20 @@ struct SyncPlayModalView: View {
                     let code = roomCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
                     guard !code.isEmpty else { return }
                     let name = settings.syncPlayGuestName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    syncPlay.join(
-                        serverUrl: settings.syncPlayServerUrl,
-                        roomCode: code,
-                        guestName: name.isEmpty ? "Listener" : name
-                    )
+                    let guestName = name.isEmpty ? "Listener" : name
+                    isResolvingJoin = true
+                    Task { @MainActor in
+                        let targetServer = await syncPlay.resolveJoinServerUrl(
+                            for: code,
+                            defaultServerUrl: settings.syncPlayServerUrl
+                        )
+                        isResolvingJoin = false
+                        syncPlay.join(
+                            serverUrl: targetServer,
+                            roomCode: code,
+                            guestName: guestName
+                        )
+                    }
                 } label: {
                     let isEmpty = roomCodeInput.trimmingCharacters(in: .whitespaces).isEmpty
                     Group {

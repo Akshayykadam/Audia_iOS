@@ -247,6 +247,23 @@ final class SyncPlayManager {
         localDiscoveryManager.stopDiscovery()
     }
 
+    func resolveJoinServerUrl(for inputCode: String, defaultServerUrl: String) async -> String {
+        let trimmed = inputCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let discovered = discoveredSessions.first(where: {
+            $0.roomCode.caseInsensitiveCompare(trimmed) == .orderedSame
+        }) {
+            return discovered.serverUrl
+        }
+        if trimmed.contains(".") {
+            let host = trimmed.contains(":") ? trimmed : "\(trimmed):8088"
+            return "ws://\(host)/ws"
+        }
+        if let localUrl = await localDiscoveryManager.findLocalServerUrl(forRoomCode: trimmed) {
+            return localUrl
+        }
+        return defaultServerUrl
+    }
+
     func resetConnectionState() {
         repository.resetConnectionState()
     }

@@ -161,17 +161,24 @@ final class SyncPlayWebSocketClient: NSObject {
                     guard let self else { return }
                     switch message {
                     case .string(let text):
-                        if let data = text.data(using: .utf8),
-                           let decoded = try? self.decoder.decode(ServerSyncMessage.self, from: data) {
-                            await MainActor.run {
-                                self.onMessage?(decoded)
+                        if let data = text.data(using: .utf8) {
+                            do {
+                                let decoded = try self.decoder.decode(ServerSyncMessage.self, from: data)
+                                await MainActor.run {
+                                    self.onMessage?(decoded)
+                                }
+                            } catch {
+                                Log.player.error("SyncPlay: Failed to decode message: \(error.localizedDescription) payload=\(text.prefix(200))")
                             }
                         }
                     case .data(let data):
-                        if let decoded = try? self.decoder.decode(ServerSyncMessage.self, from: data) {
+                        do {
+                            let decoded = try self.decoder.decode(ServerSyncMessage.self, from: data)
                             await MainActor.run {
                                 self.onMessage?(decoded)
                             }
+                        } catch {
+                            Log.player.error("SyncPlay: Failed to decode binary message: \(error.localizedDescription)")
                         }
                     @unknown default:
                         break
