@@ -13,6 +13,7 @@ struct TabHeaderView: View {
     var onHistory: (() -> Void)? = nil
     var onAdd: (() -> Void)? = nil
     var showListenTogether: Bool = false
+    var useTranslucentScrim: Bool = false
     var onAccount: () -> Void
 
     private var displayTitle: String {
@@ -42,12 +43,18 @@ struct TabHeaderView: View {
         .padding(.vertical, 8)
         .background(alignment: .top) {
             LinearGradient(
-                stops: [
-                    .init(color: AudiaTheme.background, location: 0.0),
-                    .init(color: AudiaTheme.background.opacity(0.92), location: 0.48),
-                    .init(color: AudiaTheme.background.opacity(0.55), location: 0.78),
-                    .init(color: AudiaTheme.background.opacity(0), location: 1.0)
-                ],
+                stops: useTranslucentScrim
+                    ? [
+                        .init(color: AudiaTheme.background.opacity(0.75), location: 0.0),
+                        .init(color: AudiaTheme.background.opacity(0.45), location: 0.52),
+                        .init(color: AudiaTheme.background.opacity(0), location: 1.0)
+                    ]
+                    : [
+                        .init(color: AudiaTheme.background, location: 0.0),
+                        .init(color: AudiaTheme.background.opacity(0.92), location: 0.48),
+                        .init(color: AudiaTheme.background.opacity(0.55), location: 0.78),
+                        .init(color: AudiaTheme.background.opacity(0), location: 1.0)
+                    ],
                 startPoint: .top,
                 endPoint: .bottom
             )

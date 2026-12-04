@@ -12,6 +12,7 @@ struct HorizontalSection<Content: View, Trailing: View>: View {
     let title: String
     var vSpacing: CGFloat = 0
     var contentVerticalPadding: CGFloat = 4
+    var snapScroll: Bool = false
     @ViewBuilder let trailing: () -> Trailing
     @ViewBuilder let content: () -> Content
 
@@ -19,12 +20,14 @@ struct HorizontalSection<Content: View, Trailing: View>: View {
         title: String,
         vSpacing: CGFloat = 0,
         contentVerticalPadding: CGFloat = 4,
+        snapScroll: Bool = false,
         @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() },
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.title = title
         self.vSpacing = vSpacing
         self.contentVerticalPadding = contentVerticalPadding
+        self.snapScroll = snapScroll
         self.trailing = trailing
         self.content = content
     }
@@ -36,10 +39,20 @@ struct HorizontalSection<Content: View, Trailing: View>: View {
                 trailing()
                     .padding(.trailing, DesignTokens.screenHPadding)
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                content()
-                    .padding(.horizontal, DesignTokens.screenHPadding)
-                    .padding(.vertical, contentVerticalPadding)
+            if snapScroll {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    content()
+                        .scrollTargetLayout()
+                        .padding(.horizontal, DesignTokens.screenHPadding)
+                        .padding(.vertical, contentVerticalPadding)
+                }
+                .scrollTargetBehavior(.viewAligned)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    content()
+                        .padding(.horizontal, DesignTokens.screenHPadding)
+                        .padding(.vertical, contentVerticalPadding)
+                }
             }
         }
     }

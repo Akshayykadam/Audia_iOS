@@ -29,7 +29,7 @@ struct NavigationTitleView: View {
                                 .foregroundColor(AudiaTheme.textSecondary)
                         }
                         Text(LocalizedStringKey(title))
-                            .font(.satoshi(size: 18.5, weight: .bold))
+                            .font(.satoshi(size: 20, weight: .bold))
                             .foregroundColor(AudiaTheme.textPrimary)
                             .lineLimit(1)
                     }

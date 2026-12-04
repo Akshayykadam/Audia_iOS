@@ -9,8 +9,10 @@ struct YouTubeGridItemView: View {
     var item: YTItem
     var onTap: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var durations = DurationResolver()
-    private let artworkSize: CGFloat = 160
+    private let artworkSize: CGFloat = 166
+    private let np = NowPlaying.shared
 
     private let artworkStore = AlbumArtworkStore.shared
 
@@ -27,6 +29,11 @@ struct YouTubeGridItemView: View {
         case .episode(let e): return e.videoId
         default: return nil
         }
+    }
+
+    private var isCurrentlyPlaying: Bool {
+        guard let vid = videoId else { return false }
+        return np.videoId == vid
     }
 
     private var subtitleText: String {
@@ -54,25 +61,34 @@ struct YouTubeGridItemView: View {
             }
             onTap()
         }) {
-            VStack(alignment: .leading, spacing: 4) {
-                AsyncImageView(url: effectiveThumbnailUrl)
-                    .aspectRatio(1, contentMode: .fill)
+            VStack(alignment: .leading, spacing: 8) {
+                AsyncImageView(
+                    url: effectiveThumbnailUrl,
+                    targetSize: CGSize(width: artworkSize, height: artworkSize)
+                )
                     .frame(width: artworkSize, height: artworkSize)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .shadow(
+                        color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.08),
+                        radius: 10,
+                        y: 5
+                    )
 
-                Text(item.title)
-                    .font(.satoshi(.subheadline, weight: .semibold))
-                    .foregroundColor(.primary)
-                    .lineLimit(2)
-
-                if !subtitleText.isEmpty {
-                    Text(subtitleText)
-                        .font(.satoshi(.footnote))
-                        .foregroundColor(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title)
+                        .font(.satoshi(size: 14.5, weight: .semibold))
+                        .foregroundStyle(isCurrentlyPlaying ? AudiaTheme.primary : AudiaTheme.textPrimary)
                         .lineLimit(1)
+
+                    if !subtitleText.isEmpty {
+                        Text(subtitleText)
+                            .font(.satoshi(size: 12.5, weight: .medium))
+                            .foregroundStyle(AudiaTheme.textSecondary)
+                            .lineLimit(1)
+                    }
                 }
             }
-            .frame(width: artworkSize, height: 220, alignment: .top)
+            .frame(width: artworkSize, height: 214, alignment: .top)
         }
         .buttonStyle(BouncyScaleButtonStyle(scale: 0.96))
         .task {

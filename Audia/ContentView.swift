@@ -274,7 +274,7 @@ struct AudiaSolidTabBar: View {
                         .fill(
                             LinearGradient(
                                 colors: colorScheme == .dark
-                                    ? [Color.white.opacity(0.26), Color.white.opacity(0.10)]
+                                    ? [Color.white.opacity(0.13), Color.white.opacity(0.05)]
                                     : [Color.white.opacity(0.92), Color.white.opacity(0.60)],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
@@ -286,14 +286,14 @@ struct AudiaSolidTabBar: View {
                                 .strokeBorder(
                                     LinearGradient(
                                         colors: [
-                                            Color.white.opacity(colorScheme == .dark ? 0.70 : 1.0),
-                                            Color.white.opacity(colorScheme == .dark ? 0.14 : 0.35),
-                                            Color.white.opacity(colorScheme == .dark ? 0.42 : 0.80)
+                                            Color.white.opacity(colorScheme == .dark ? 0.26 : 1.0),
+                                            Color.white.opacity(colorScheme == .dark ? 0.06 : 0.35),
+                                            Color.white.opacity(colorScheme == .dark ? 0.16 : 0.80)
                                         ],
                                         startPoint: .topLeading,
                                         endPoint: .bottomTrailing
                                     ),
-                                    lineWidth: 1.2
+                                    lineWidth: 1.0
                                 )
                         )
                         .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.45 : 0.14), radius: isDragging ? 10 : 5, y: 2)
@@ -393,12 +393,6 @@ struct AudiaSolidTabBar: View {
                 .font(.system(size: 21, weight: isSelected ? .bold : .semibold))
                 .foregroundStyle(isSelected ? activeTint : AudiaTheme.textPrimary)
                 .frame(width: 58, height: 58)
-                .background {
-                    if isSelected {
-                        Circle()
-                            .fill(colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.08))
-                    }
-                }
                 .contentShape(Circle())
                 .audiaGlassCircle(isActive: isSelected, isInteractive: true)
                 .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.45 : 0.10), radius: 16, y: 6)

@@ -16,6 +16,8 @@ struct HomeScreenView: View {
     var body: some View {
         NavigationStack(path: $router.homePath) {
             ZStack(alignment: .top) {
+                HomeAmbientBackdrop()
+
                 if viewModel.isLoading {
                     VStack {
                         Spacer()
@@ -31,8 +33,9 @@ struct HomeScreenView: View {
 
                 TabHeaderView(
                     title: "Home",
-                    scrimHeight: 135,
+                    scrimHeight: 112,
                     showListenTogether: true,
+                    useTranslucentScrim: true,
                     onAccount: { router.homePath.append(DetailRoute.settings) }
                 )
             }
@@ -70,10 +73,34 @@ struct HomeScreenView: View {
         }
     }
 
+    private var filterChips: [HomePage.Chip] {
+        let raw = viewModel.homePage?.chips ?? []
+        guard !raw.isEmpty else { return [] }
+        if raw.contains(where: { $0.params == nil || $0.title == "Home" }) {
+            return raw
+        }
+        return [HomePage.Chip(title: "All", params: nil)] + raw
+    }
+
     private var homescreenContent: some View {
         ScrollView {
-            LazyVStack(spacing: 0) {
-                Color.clear.frame(height: 62)
+            LazyVStack(spacing: 22) {
+                Color.clear.frame(height: 54)
+
+                if !filterChips.isEmpty {
+                    ChipsRowView(
+                        chips: filterChips,
+                        selectedChip: viewModel.selectedChip,
+                        onChipTap: { chip in
+                            if chip.params == nil {
+                                viewModel.toggleChip(nil)
+                            } else {
+                                viewModel.toggleChip(chip)
+                            }
+                        }
+                    )
+                    .padding(.bottom, -10)
+                }
 
                 ForEach(viewModel.homeSections) { section in
                     sectionView(for: section)
@@ -137,87 +164,105 @@ struct HomeScreenView: View {
 
     @ViewBuilder
     private func quickPicksSection(_ section: HomeSection) -> some View {
-        let pinnedSongs = speedDialEntries.map { $0.toSongItem() }
+        let pinnedItems: [(item: YTItem, isPinned: Bool)] = speedDialEntries.map { (.song($0.toSongItem()), true) }
         let pinnedIds = Set(speedDialEntries.map(\.videoId))
-        let visibleItems = section.items.filter { item in
-            if case .song(let s) = item { return !pinnedIds.contains(s.videoId) }
-            return true
+        let visibleItems: [(item: YTItem, isPinned: Bool)] = section.items.compactMap { item in
+            if case .song(let s) = item, pinnedIds.contains(s.videoId) { return nil }
+            return (item, false)
         }
-        let quickSongs = visibleItems.compactMap { if case .song(let s) = $0 { return s } else { return nil } }
-        let combinedQueue = pinnedSongs + quickSongs
+        let entries = pinnedItems + visibleItems
+        let combinedQueue = entries.compactMap { entry -> SongItem? in
+            if case .song(let s) = entry.item { return s }
+            return nil
+        }
 
-        if combinedQueue.isEmpty {
+        if entries.isEmpty {
             EmptyView()
         } else {
-            HorizontalSection(title: section.displayTitle, vSpacing: 8, contentVerticalPadding: 0) {
-                LazyHGrid(rows: Array(repeating: GridItem(.fixed(60)), count: 4), spacing: 12) {
-                    ForEach(speedDialEntries, id: \.videoId) { entry in
-                        let song = entry.toSongItem()
-                        YouTubeListItemView(
-                            item: .song(song),
-                            onTap: { handleSongTap(song, in: combinedQueue) },
-                            onNavigate: { pendingRoute = $0 }
-                        )
-                        .frame(width: 280)
-                        .overlay(alignment: .topTrailing) {
-                            Image(systemName: "pin.fill")
-                                .font(.satoshi(size: 12, weight: .bold))
-                                .foregroundStyle(settings.accentColor)
-                                .padding(6)
-                        }
-                        .contextMenu {
-                            Button(role: .destructive) {
-                                Task {
-                                    try? await DatabaseService.shared.removeFromSpeedDial(videoId: entry.videoId)
-                                    await reloadSpeedDial()
-                                }
-                            } label: {
-                                Label("Unpin", systemImage: "pin.slash")
-                            }
-                        }
-                    }
+            songColumnsSection(
+                title: section.displayTitle,
+                entries: entries,
+                combinedQueue: combinedQueue
+            )
+        }
+    }
 
-                    ForEach(visibleItems.indices, id: \.self) { i in
-                        let item = visibleItems[i]
-                        if case .song(let s) = item {
-                            YouTubeListItemView(
-                                item: item,
-                                onTap: { handleSongTap(s, in: combinedQueue) },
-                                onNavigate: { pendingRoute = $0 }
-                            )
-                                .frame(width: 280)
-                        } else {
-                            YouTubeListItemView(item: item, onTap: { handleItemTap(item) }, onNavigate: { pendingRoute = $0 })
-                                .frame(width: 280)
+    private func songsSection(_ section: HomeSection) -> some View {
+        let entries: [(item: YTItem, isPinned: Bool)] = section.items.map { ($0, false) }
+        let queue = section.items.compactMap { if case .song(let s) = $0 { return s } else { return nil } }
+        return songColumnsSection(title: section.displayTitle, entries: entries, combinedQueue: queue)
+    }
+
+    private func songColumnsSection(
+        title: String,
+        entries: [(item: YTItem, isPinned: Bool)],
+        combinedQueue: [SongItem]
+    ) -> some View {
+        let columns = stride(from: 0, to: entries.count, by: 3).map { start in
+            Array(entries[start..<min(start + 3, entries.count)])
+        }
+
+        return HorizontalSection(title: title, vSpacing: 4, contentVerticalPadding: 0, snapScroll: true) {
+            LazyHStack(alignment: .top, spacing: 14) {
+                ForEach(columns.indices, id: \.self) { colIdx in
+                    let colEntries = columns[colIdx]
+                    VStack(spacing: 2) {
+                        ForEach(colEntries.indices, id: \.self) { rowIdx in
+                            let entry = colEntries[rowIdx]
+                            songEntryRow(entry.item, isPinned: entry.isPinned, queue: combinedQueue)
                         }
                     }
+                    .frame(width: 288, alignment: .topLeading)
                 }
             }
         }
     }
 
-    private func songsSection(_ section: HomeSection) -> some View {
-        let queue = section.items.compactMap { if case .song(let s) = $0 { return s } else { return nil } }
-        return HorizontalSection(title: section.displayTitle, vSpacing: 8, contentVerticalPadding: 0) {
-            LazyHGrid(rows: Array(repeating: GridItem(.fixed(60)), count: 4), spacing: 12) {
-                ForEach(section.items.indices, id: \.self) { i in
-                    let item = section.items[i]
-                    if case .song(let s) = item {
-                        YouTubeListItemView(item: item, onTap: { handleSongTap(s, in: queue) }, onNavigate: { pendingRoute = $0 })
-                            .frame(width: 280)
-                    } else {
-                        YouTubeListItemView(item: item, onTap: { handleItemTap(item) }, onNavigate: { pendingRoute = $0 })
-                            .frame(width: 280)
+    @ViewBuilder
+    private func songEntryRow(_ item: YTItem, isPinned: Bool, queue: [SongItem]) -> some View {
+        let row = YouTubeListItemView(
+            item: item,
+            onTap: {
+                if case .song(let s) = item {
+                    handleSongTap(s, in: queue)
+                } else {
+                    handleItemTap(item)
+                }
+            },
+            onNavigate: { pendingRoute = $0 }
+        )
+
+        if isPinned, case .song(let s) = item {
+            row
+                .overlay(alignment: .topTrailing) {
+                    Image(systemName: "pin.fill")
+                        .font(.satoshi(size: 11, weight: .bold))
+                        .foregroundStyle(settings.accentColor)
+                        .padding(6)
+                }
+                .contextMenu {
+                    Button(role: .destructive) {
+                        unpinSpeedDial(videoId: s.videoId)
+                    } label: {
+                        Label("Unpin", systemImage: "pin.slash")
                     }
                 }
-            }
+        } else {
+            row
+        }
+    }
+
+    private func unpinSpeedDial(videoId: String) {
+        Task {
+            try? await DatabaseService.shared.removeFromSpeedDial(videoId: videoId)
+            await reloadSpeedDial()
         }
     }
 
     private func mixedSection(_ section: HomeSection) -> some View {
         let queue = section.items.compactMap { if case .song(let s) = $0 { return s } else { return nil } }
-        return HorizontalSection(title: section.displayTitle, vSpacing: 8, contentVerticalPadding: 0) {
-            LazyHStack(spacing: 12) {
+        return HorizontalSection(title: section.displayTitle, vSpacing: 8, contentVerticalPadding: 2, snapScroll: true) {
+            LazyHStack(spacing: 14) {
                 ForEach(section.items.indices, id: \.self) { i in
                     let item = section.items[i]
                     if case .song(let s) = item, !queue.isEmpty {
@@ -227,7 +272,7 @@ struct HomeScreenView: View {
                     }
                 }
             }
-        }.padding(.top, 8)
+        }
     }
 
     // MARK: - Quick Picks (pinned)

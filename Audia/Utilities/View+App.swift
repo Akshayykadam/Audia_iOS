@@ -82,11 +82,19 @@ struct AudiaGlassCardModifier: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if #available(iOS 26.0, *) {
-            content
-                .glassEffect(
-                    isInteractive ? .regular.interactive() : .regular,
-                    in: shape
-                )
+            if colorScheme == .dark {
+                content
+                    .glassEffect(
+                        .regular.tint(Color.black.opacity(0.68)).interactive(isInteractive),
+                        in: shape
+                    )
+            } else {
+                content
+                    .glassEffect(
+                        isInteractive ? .regular.interactive() : .regular,
+                        in: shape
+                    )
+            }
         } else {
             content
                 .background(.ultraThinMaterial, in: shape)
@@ -107,17 +115,26 @@ struct AudiaGlassCapsuleModifier: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        let tintColor: Color = colorScheme == .dark
-            ? Color.white.opacity(0.28)
-            : Color.black.opacity(0.14)
         if #available(iOS 26.0, *) {
-            content
-                .glassEffect(
-                    isActive
-                        ? .regular.tint(tintColor).interactive(isInteractive)
-                        : .regular.interactive(isInteractive),
-                    in: .capsule
-                )
+            if colorScheme == .dark {
+                let darkTint = isActive
+                    ? Color.white.opacity(0.15)
+                    : Color.black.opacity(0.72)
+                content
+                    .glassEffect(
+                        .regular.tint(darkTint).interactive(isInteractive),
+                        in: .capsule
+                    )
+            } else {
+                let lightTint = Color.black.opacity(0.14)
+                content
+                    .glassEffect(
+                        isActive
+                            ? .regular.tint(lightTint).interactive(isInteractive)
+                            : .regular.interactive(isInteractive),
+                        in: .capsule
+                    )
+            }
         } else {
             let fill = colorScheme == .dark
                 ? Color.white.opacity(isActive ? 0.24 : 0.10)
@@ -146,17 +163,26 @@ struct AudiaGlassCircleModifier: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        let tintColor: Color = colorScheme == .dark
-            ? Color.white.opacity(0.28)
-            : Color.black.opacity(0.14)
         if #available(iOS 26.0, *) {
-            content
-                .glassEffect(
-                    isActive
-                        ? .regular.tint(tintColor).interactive(isInteractive)
-                        : .regular.interactive(isInteractive),
-                    in: .circle
-                )
+            if colorScheme == .dark {
+                let darkTint = isActive
+                    ? Color.white.opacity(0.15)
+                    : Color.black.opacity(0.72)
+                content
+                    .glassEffect(
+                        .regular.tint(darkTint).interactive(isInteractive),
+                        in: .circle
+                    )
+            } else {
+                let lightTint = Color.black.opacity(0.14)
+                content
+                    .glassEffect(
+                        isActive
+                            ? .regular.tint(lightTint).interactive(isInteractive)
+                            : .regular.interactive(isInteractive),
+                        in: .circle
+                    )
+            }
         } else {
             let fill = colorScheme == .dark
                 ? Color.white.opacity(isActive ? 0.24 : 0.10)

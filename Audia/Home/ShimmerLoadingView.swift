@@ -83,28 +83,33 @@ struct ShimmerCard: View {
     var titleWidth: CGFloat = 130
     var subtitleWidth: CGFloat = 90
     var showsSubtitle = true
+    var radius: CGFloat = DesignTokens.cardRadius
+    var innerSpacing: CGFloat = DesignTokens.cardInnerSpacing
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DesignTokens.cardInnerSpacing) {
-            ShimmerBlock(width: size, height: size, radius: DesignTokens.cardRadius)
-            ShimmerBlock(width: titleWidth, height: 14, radius: 4)
-            if showsSubtitle {
-                ShimmerBlock(width: subtitleWidth, height: 12, radius: 4)
+        VStack(alignment: .leading, spacing: innerSpacing) {
+            ShimmerBlock(width: size, height: size, radius: radius)
+            VStack(alignment: .leading, spacing: 4) {
+                ShimmerBlock(width: titleWidth, height: 14, radius: 4)
+                if showsSubtitle {
+                    ShimmerBlock(width: subtitleWidth, height: 12, radius: 4)
+                }
             }
         }
     }
 }
 
-/// Song row placeholder: 48pt artwork + two text lines.
+/// Song row placeholder: artwork + two text lines.
 struct ShimmerRow: View {
     var titleWidth: CGFloat = 180
     var subtitleWidth: CGFloat = 120
+    var thumbSize: CGFloat = DesignTokens.thumbMedium
 
     var body: some View {
-        HStack(spacing: DesignTokens.rowSpacing) {
-            ShimmerBlock(width: DesignTokens.thumbMedium, height: DesignTokens.thumbMedium, radius: DesignTokens.thumbRadius)
+        HStack(spacing: 14) {
+            ShimmerBlock(width: thumbSize, height: thumbSize, radius: DesignTokens.thumbRadius)
             VStack(alignment: .leading, spacing: 6) {
-                ShimmerBlock(width: titleWidth, height: 14, radius: 4)
+                ShimmerBlock(width: titleWidth, height: 15, radius: 4)
                 ShimmerBlock(width: subtitleWidth, height: 12, radius: 4)
             }
             Spacer()
@@ -133,51 +138,80 @@ struct ShimmerChips: View {
 // MARK: - ShimmerLoadingView
 
 struct ShimmerLoadingView: View {
-    private enum Section: Hashable { case list, squares }
-    private let sections: [Section] = [.list, .squares, .squares, .squares]
+    private let chipWidths: [CGFloat] = [74, 92, 68, 90, 82]
+    private let rowTitleWidths: [CGFloat] = [152, 136, 118]
+    private let rowSubtitleWidths: [CGFloat] = [104, 118, 96]
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Color.clear.frame(height: 62)
-                ForEach(sections.indices, id: \.self) { index in
-                    switch sections[index] {
-                    case .list: listSection
-                    case .squares: squaresSection
+            VStack(alignment: .leading, spacing: 22) {
+                Color.clear.frame(height: 54)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(chipWidths.indices, id: \.self) { idx in
+                            ShimmerBlock(width: chipWidths[idx], height: 34, radius: 17)
+                        }
                     }
+                    .padding(.horizontal, DesignTokens.screenHPadding)
+                    .padding(.vertical, 8)
                 }
+                .padding(.bottom, -10)
+
+                quickPicksSkeleton
+
+                squaresSection(titleWidth: 148)
+                squaresSection(titleWidth: 132)
             }
+            .appBottomClearance(isRootTab: true)
         }
         .scrollIndicators(.hidden)
     }
 
-    private func section<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ShimmerSectionTitle()
-            content()
-        }
-        .padding(.top, 8)
-    }
-
-    private var squaresSection: some View {
-        section {
+    private var quickPicksSkeleton: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ShimmerSectionTitle(width: 118)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(0..<5, id: \.self) { _ in ShimmerCard(showsSubtitle: false) }
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(0..<2, id: \.self) { _ in
+                        VStack(spacing: 2) {
+                            ForEach(0..<3, id: \.self) { rowIdx in
+                                ShimmerRow(
+                                    titleWidth: rowTitleWidths[rowIdx],
+                                    subtitleWidth: rowSubtitleWidths[rowIdx],
+                                    thumbSize: DesignTokens.thumbSmall
+                                )
+                                .padding(.horizontal, DesignTokens.screenHPadding)
+                                .padding(.vertical, 8)
+                            }
+                        }
+                        .frame(width: 288, alignment: .topLeading)
+                    }
                 }
                 .padding(.horizontal, DesignTokens.screenHPadding)
             }
         }
     }
 
-    private var listSection: some View {
-        section {
-            VStack(spacing: 12) {
-                ForEach(0..<4, id: \.self) { _ in
-                    ShimmerRow(titleWidth: 200, subtitleWidth: 140)
+    private func squaresSection(titleWidth: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ShimmerSectionTitle(width: titleWidth)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 14) {
+                    ForEach(0..<4, id: \.self) { _ in
+                        ShimmerCard(
+                            size: 166,
+                            titleWidth: 124,
+                            subtitleWidth: 96,
+                            showsSubtitle: true,
+                            radius: 16,
+                            innerSpacing: 8
+                        )
+                    }
                 }
+                .padding(.horizontal, DesignTokens.screenHPadding)
+                .padding(.vertical, 2)
             }
-            .padding(.horizontal, DesignTokens.screenHPadding)
         }
     }
 }
