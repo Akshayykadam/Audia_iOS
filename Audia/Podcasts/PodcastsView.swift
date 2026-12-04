@@ -34,7 +34,7 @@ struct PodcastsView: View {
                 VStack(spacing: 8) {
                     TabHeaderView(
                         title: "Podcasts",
-                        scrimHeight: 178,
+                        scrimHeight: 220,
                         showListenTogether: true,
                         onAccount: { router.podcastsPath.append(DetailRoute.settings) }
                     )
@@ -552,7 +552,17 @@ private struct PodcastFeedEpisodeRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Button(action: onTap) {
+            Button {
+                Haptics.playTrack()
+                if !isCurrentEpisode {
+                    onTap()
+                } else if !podcastPlayer.isPlaying {
+                    podcastPlayer.togglePlayPause()
+                }
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                    podcastPlayer.isFullPlayerPresented = true
+                }
+            } label: {
                 HStack(spacing: 12) {
                     PodcastArtworkView(
                         explicitChannelURL: nil,

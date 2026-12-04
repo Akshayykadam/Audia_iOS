@@ -739,7 +739,7 @@ struct PodcastDetailView: View {
     private func episodeList(for podcast: PodcastDetailInfo) -> some View {
         let downloads = downloadManager.downloads
         let positions = viewModel.episodePositions
-        LazyVStack(spacing: 10) {
+        LazyVStack(spacing: 12) {
             ForEach(podcast.episodes, id: \.id) { episode in
                 let saved = positions[episode.videoId]
                 EpisodeRowView(
@@ -753,7 +753,7 @@ struct PodcastDetailView: View {
                 )
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, horizontalSizeClass == .regular ? 32 : DesignTokens.screenHPadding)
     }
 
     // MARK: - Actions
@@ -990,19 +990,7 @@ private struct PodcastShowTopBar: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
         .background(alignment: .top) {
-            LinearGradient(
-                stops: [
-                    .init(color: AudiaTheme.background, location: 0.0),
-                    .init(color: AudiaTheme.background.opacity(0.85), location: 0.55),
-                    .init(color: AudiaTheme.background.opacity(0.0), location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: 110)
-            .opacity(progress)
-            .ignoresSafeArea(edges: .top)
-            .allowsHitTesting(false)
+            AudiaTopFadeScrim(height: 155, opacity: progress)
         }
     }
 }
@@ -1060,8 +1048,8 @@ private struct EpisodeRowView: View {
                 explicitChannelURL: channelThumbnailUrl,
                 showBrowseId: showBrowseId,
                 showTitle: showTitle,
-                size: 64,
-                cornerRadius: 12
+                size: 74,
+                cornerRadius: 14
             )
 
             VStack(alignment: .leading, spacing: 4) {
@@ -1137,19 +1125,17 @@ private struct EpisodeRowView: View {
             .buttonStyle(BouncyScaleButtonStyle(scale: 0.9))
             .accessibilityLabel(isPlayingCurrent ? "Pause episode" : "Play episode")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(colorScheme == .dark ? Color.white.opacity(0.05) : Color.black.opacity(0.035))
-        )
-        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
         .onTapGesture {
             Haptics.playTrack()
-            if isCurrentEpisode {
-                podcastPlayer.togglePlayPause()
-            } else {
+            if !isCurrentEpisode {
                 onTap()
+            } else if !podcastPlayer.isPlaying {
+                podcastPlayer.togglePlayPause()
+            }
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                podcastPlayer.isFullPlayerPresented = true
             }
         }
         .contextMenu {

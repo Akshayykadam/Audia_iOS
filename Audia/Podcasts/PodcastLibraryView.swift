@@ -90,19 +90,7 @@ struct PodcastLibraryView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
         .background(alignment: .top) {
-            LinearGradient(
-                stops: [
-                    .init(color: AudiaTheme.background, location: 0.0),
-                    .init(color: AudiaTheme.background.opacity(0.85), location: 0.55),
-                    .init(color: AudiaTheme.background.opacity(0.0), location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: 110)
-            .opacity(barProgress)
-            .ignoresSafeArea(edges: .top)
-            .allowsHitTesting(false)
+            AudiaTopFadeScrim(height: 155, opacity: barProgress)
         }
     }
 

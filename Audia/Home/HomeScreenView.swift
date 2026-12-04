@@ -33,7 +33,7 @@ struct HomeScreenView: View {
 
                 TabHeaderView(
                     title: "Home",
-                    scrimHeight: 112,
+                    scrimHeight: 165,
                     showListenTogether: true,
                     useTranslucentScrim: true,
                     onAccount: { router.homePath.append(DetailRoute.settings) }

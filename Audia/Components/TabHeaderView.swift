@@ -9,7 +9,7 @@ import SwiftUI
 /// used by the Home and Library tabs.
 struct TabHeaderView: View {
     let title: String
-    var scrimHeight: CGFloat = 135
+    var scrimHeight: CGFloat = 175
     var onHistory: (() -> Void)? = nil
     var onAdd: (() -> Void)? = nil
     var showListenTogether: Bool = false
@@ -42,25 +42,7 @@ struct TabHeaderView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(alignment: .top) {
-            LinearGradient(
-                stops: useTranslucentScrim
-                    ? [
-                        .init(color: AudiaTheme.background.opacity(0.75), location: 0.0),
-                        .init(color: AudiaTheme.background.opacity(0.45), location: 0.52),
-                        .init(color: AudiaTheme.background.opacity(0), location: 1.0)
-                    ]
-                    : [
-                        .init(color: AudiaTheme.background, location: 0.0),
-                        .init(color: AudiaTheme.background.opacity(0.92), location: 0.48),
-                        .init(color: AudiaTheme.background.opacity(0.55), location: 0.78),
-                        .init(color: AudiaTheme.background.opacity(0), location: 1.0)
-                    ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: scrimHeight)
-            .ignoresSafeArea(edges: .top)
-            .allowsHitTesting(false)
+            AudiaTopFadeScrim(height: scrimHeight, translucent: useTranslucentScrim)
         }
     }
 

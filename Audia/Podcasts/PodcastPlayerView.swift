@@ -7,7 +7,7 @@ import Nuke
 import SwiftUI
 
 /// Dedicated mini player bar for Podcasts matching `MiniPlayerBarView` aesthetics
-/// (channel square artwork, podcast title/show, ±15s/30s + play/pause controls).
+/// (circular channel artwork, podcast title/show, ±15s/30s + play/pause controls).
 struct PodcastMiniPlayerBar: View {
     let onExpand: () -> Void
 
@@ -39,15 +39,17 @@ struct PodcastMiniPlayerBar: View {
                             explicitChannelURL: episode.channelThumbnailUrl,
                             showBrowseId: episode.showBrowseId,
                             showTitle: episode.showTitle,
-                            size: 38,
-                            cornerRadius: 8
+                            size: 42,
+                            cornerRadius: 21
                         )
 
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(episode.title)
-                                .font(.satoshi(size: 14, weight: .semibold))
-                                .foregroundStyle(titleColor)
-                                .lineLimit(1)
+                            MarqueeText(
+                                text: episode.title,
+                                font: .satoshi(size: 15, weight: .semibold),
+                                frameHeight: 20,
+                                textColor: titleColor
+                            )
 
                             HStack(spacing: 5) {
                                 Text(episode.showTitle)
@@ -119,20 +121,8 @@ struct PodcastMiniPlayerBar: View {
             }
             .padding(.leading, 10)
             .padding(.trailing, 10)
-            .frame(height: 54)
+            .frame(height: 60)
             .frame(maxWidth: .infinity)
-            .overlay(alignment: .bottom) {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.10))
-                        Capsule()
-                            .fill(AudiaTheme.primary)
-                            .frame(width: max(0, geo.size.width * player.progress))
-                    }
-                }
-                .frame(height: 2.5)
-                .padding(.horizontal, 18)
-            }
             .clipShape(Capsule())
             .audiaGlassCapsule()
             .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.45 : 0.08), radius: 14, y: 5)
@@ -157,7 +147,15 @@ struct PodcastFullPlayerView: View {
     @State private var showNotes = false
     @State private var showQueue = false
     @State private var backdropImage: UIImage?
+    @State private var dominantColors: [Color] = []
     @State private var loadedBackdropUrl: String?
+
+    private var adaptiveButtonTint: Color {
+        if let primary = dominantColors.first {
+            return primary.opacity(0.32)
+        }
+        return Color.white.opacity(0.14)
+    }
 
     private var effectiveAccent: Color {
         settings.accentName == AccentPreset.all.first?.name ? AudiaTheme.primary : settings.accentColor
@@ -186,47 +184,53 @@ struct PodcastFullPlayerView: View {
             let dragCornerRadius: CGFloat = collapseOffset > 0
                 ? min(40, (collapseOffset / 24) * 40)
                 : 0
+            let isImmersiveArtwork = !showNotes
+            let totalH = geometry.size.height + geometry.safeAreaInsets.top + geometry.safeAreaInsets.bottom
 
             ZStack(alignment: .top) {
-                AudiaTheme.background
+                Color(white: 0.10)
+                    .zIndex(0)
 
                 PodcastAmbientBackgroundView(
-                    colorScheme: colorScheme,
+                    isNotesMode: showNotes,
+                    dominantColors: dominantColors,
                     uiImage: backdropImage,
                     episodeId: player.currentEpisode?.videoId
                 )
+                .zIndex(1)
 
-                if !showNotes {
-                    let totalH = geometry.size.height + geometry.safeAreaInsets.top + geometry.safeAreaInsets.bottom
-                    immersiveChannelArtwork
-                        .frame(width: geometry.size.width, height: totalH * 0.64)
-                        .clipped()
-                        .mask(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .black, location: 0.0),
-                                    .init(color: .black, location: 0.68),
-                                    .init(color: .clear, location: 1.0)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
+                immersiveChannelArtwork
+                    .frame(width: geometry.size.width, height: totalH * 0.64)
+                    .clipped()
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black, location: 0.0),
+                                .init(color: .black, location: 0.68),
+                                .init(color: .clear, location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
                         )
-                        .overlay(alignment: .top) {
-                            LinearGradient(
-                                colors: [
-                                    Color.black.opacity(colorScheme == .dark ? 0.35 : 0.14),
-                                    Color.clear
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .frame(height: geometry.safeAreaInsets.top + 64)
-                            .allowsHitTesting(false)
-                        }
+                    )
+                    .overlay(alignment: .top) {
+                        LinearGradient(
+                            colors: [
+                                Color.black.opacity(0.24),
+                                Color.clear
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: geometry.safeAreaInsets.top + 64)
                         .allowsHitTesting(false)
-                        .transition(.opacity)
-                }
+                    }
+                    .scaleEffect(isImmersiveArtwork ? 1.0 : 1.06, anchor: .top)
+                    .blur(radius: isImmersiveArtwork ? 0 : 18)
+                    .opacity(isImmersiveArtwork ? 1 : 0)
+                    .allowsHitTesting(false)
+                    .animation(.easeInOut(duration: 0.42), value: isImmersiveArtwork)
+                    .zIndex(2)
 
                 VStack(spacing: 0) {
                     mainPlayerLayout(
@@ -237,7 +241,9 @@ struct PodcastFullPlayerView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, geometry.safeAreaInsets.top)
                 .padding(.bottom, geometry.safeAreaInsets.bottom)
+                .zIndex(3)
             }
+            .environment(\.colorScheme, .dark)
             .frame(
                 width: geometry.size.width,
                 height: geometry.size.height + geometry.safeAreaInsets.top + geometry.safeAreaInsets.bottom
@@ -300,8 +306,8 @@ struct PodcastFullPlayerView: View {
             }
         }
         .padding(.horizontal, showNotes ? 16 : 0)
-        .padding(.top, showNotes ? 12 : 0)
-        .padding(.bottom, showNotes ? 8 : (isCompact ? 14 : 24))
+        .padding(.top, showNotes ? 1 : 0)
+        .padding(.bottom, showNotes ? 4 : (isCompact ? 14 : 24))
 
         if showNotes {
             episodeNotesScrollSection
@@ -335,48 +341,20 @@ struct PodcastFullPlayerView: View {
                     .foregroundStyle(AudiaTheme.textPrimary)
                     .frame(width: 40, height: 40)
                     .contentShape(Circle())
-                    .audiaGlassCircle(isActive: false, isInteractive: true)
+                    .audiaGlassCircle(isActive: false, tint: adaptiveButtonTint)
             }
             .buttonStyle(BouncyScaleButtonStyle(scale: 0.88))
             .accessibilityLabel("Collapse player")
 
             Spacer()
 
-            GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 8) {
-                    sleepTimerButton
-
-                    Button {
-                        Haptics.light()
-                        withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
-                            showNotes = true
-                        }
-                    } label: {
-                        Image(systemName: "text.alignleft")
-                            .font(.system(size: 16, weight: .semibold, design: .rounded))
-                            .foregroundStyle(AudiaTheme.textPrimary)
-                            .frame(width: 40, height: 40)
-                            .contentShape(Circle())
-                            .audiaGlassCircle(isActive: false, isInteractive: true)
-                    }
-                    .buttonStyle(BouncyScaleButtonStyle(scale: 0.88))
-                    .accessibilityLabel("Episode notes")
-                }
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-    }
-
-    private var notesHeaderButtons: some View {
-        GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
                 sleepTimerButton
 
                 Button {
                     Haptics.light()
                     withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
-                        showNotes = false
+                        showNotes = true
                     }
                 } label: {
                     Image(systemName: "text.alignleft")
@@ -384,11 +362,35 @@ struct PodcastFullPlayerView: View {
                         .foregroundStyle(AudiaTheme.textPrimary)
                         .frame(width: 40, height: 40)
                         .contentShape(Circle())
-                        .audiaGlassCircle(isActive: true, isInteractive: true)
+                        .audiaGlassCircle(isActive: false, tint: adaptiveButtonTint)
                 }
                 .buttonStyle(BouncyScaleButtonStyle(scale: 0.88))
-                .accessibilityLabel("Hide episode notes")
+                .accessibilityLabel("Episode notes")
             }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+    }
+
+    private var notesHeaderButtons: some View {
+        HStack(spacing: 8) {
+            sleepTimerButton
+
+            Button {
+                Haptics.light()
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
+                    showNotes = false
+                }
+            } label: {
+                Image(systemName: "text.alignleft")
+                    .font(.system(size: 16, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AudiaTheme.textPrimary)
+                    .frame(width: 40, height: 40)
+                    .contentShape(Circle())
+                    .audiaGlassCircle(isActive: true, tint: adaptiveButtonTint)
+            }
+            .buttonStyle(BouncyScaleButtonStyle(scale: 0.88))
+            .accessibilityLabel("Hide episode notes")
         }
     }
 
@@ -423,7 +425,7 @@ struct PodcastFullPlayerView: View {
             .foregroundStyle(player.sleepTimerOption == .off ? AudiaTheme.textPrimary : effectiveAccent)
             .frame(width: 40, height: 40)
             .contentShape(Circle())
-            .audiaGlassCircle(isActive: player.sleepTimerOption != .off, isInteractive: true)
+            .audiaGlassCircle(isActive: player.sleepTimerOption != .off, tint: adaptiveButtonTint)
         }
         .accessibilityLabel("Sleep timer")
     }
@@ -488,7 +490,7 @@ struct PodcastFullPlayerView: View {
                     } label: {
                         Text(ep.showTitle)
                             .font(.system(size: showNotes ? 14.5 : 15, weight: .medium, design: .rounded))
-                            .foregroundStyle(ep.showBrowseId != nil ? AudiaTheme.textSecondary : AudiaTheme.textMuted)
+                            .foregroundStyle(Color.white.opacity(ep.showBrowseId != nil ? 0.76 : 0.56))
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
@@ -498,7 +500,7 @@ struct PodcastFullPlayerView: View {
                     if let date = ep.publishDate, !date.isEmpty {
                         Text("• \(date)")
                             .font(.system(size: 14, weight: .regular, design: .rounded))
-                            .foregroundStyle(AudiaTheme.textMuted)
+                            .foregroundStyle(Color.white.opacity(0.62))
                             .lineLimit(1)
                     }
                 }
@@ -546,7 +548,7 @@ struct PodcastFullPlayerView: View {
             .font(.system(size: 15, weight: .semibold, design: .rounded))
             .frame(width: 36, height: 36)
             .contentShape(Circle())
-            .audiaGlassCircle(isActive: state == .completed, isInteractive: true)
+            .audiaGlassCircle(isActive: state == .completed, isInteractive: true, tint: adaptiveButtonTint)
         }
         .buttonStyle(BouncyScaleButtonStyle(scale: 0.85))
         .accessibilityLabel("Download episode")
@@ -563,7 +565,7 @@ struct PodcastFullPlayerView: View {
                     get: { isEditingSlider ? editingProgress : Float(player.progress) },
                     set: { editingProgress = $0 }
                 ),
-                accentColor: effectiveAccent,
+                accentColor: dominantColors.first ?? effectiveAccent,
                 isPlaying: player.isPlaying,
                 onEditingChanged: { editing in
                     if editing {
@@ -579,13 +581,13 @@ struct PodcastFullPlayerView: View {
             HStack {
                 Text(DurationFormat.playbackTime(current))
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(AudiaTheme.textSecondary)
+                    .foregroundStyle(Color.white.opacity(0.76))
 
                 Spacer()
 
                 Text(player.duration > 0 ? "-\(DurationFormat.playbackTime(remaining))" : "0:00")
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(AudiaTheme.textSecondary)
+                    .foregroundStyle(Color.white.opacity(0.76))
             }
         }
         .padding(.horizontal, horizontalPadding)
@@ -616,7 +618,7 @@ struct PodcastFullPlayerView: View {
                     .foregroundStyle(abs(player.playbackSpeed - 1.0) > 0.05 ? effectiveAccent : AudiaTheme.textPrimary)
                     .frame(width: 50, height: 34)
                     .contentShape(Capsule())
-                    .audiaGlassCapsule(isActive: abs(player.playbackSpeed - 1.0) > 0.05, isInteractive: true)
+                    .audiaGlassCapsule(isActive: abs(player.playbackSpeed - 1.0) > 0.05, isInteractive: true, tint: adaptiveButtonTint)
             }
             .frame(maxWidth: .infinity)
             .accessibilityLabel("Playback speed")
@@ -686,7 +688,7 @@ struct PodcastFullPlayerView: View {
                     .foregroundStyle(showQueue ? effectiveAccent : AudiaTheme.textPrimary)
                     .frame(width: 40, height: 40)
                     .contentShape(Circle())
-                    .audiaGlassCircle(isActive: showQueue, isInteractive: true)
+                    .audiaGlassCircle(isActive: showQueue, isInteractive: true, tint: adaptiveButtonTint)
             }
             .buttonStyle(BouncyScaleButtonStyle(scale: 0.85))
             .frame(maxWidth: .infinity)
@@ -856,6 +858,7 @@ struct PodcastFullPlayerView: View {
               !urlStr.isEmpty,
               let url = URL(string: urlStr) else {
             backdropImage = nil
+            dominantColors = []
             loadedBackdropUrl = nil
             return
         }
@@ -864,20 +867,38 @@ struct PodcastFullPlayerView: View {
             guard player.resolvedChannelThumbnailUrl == urlStr else { return }
             loadedBackdropUrl = urlStr
             backdropImage = img
+            let colors = await Task.detached(priority: .userInitiated) {
+                img.extractDominantColors()
+            }.value
+            guard player.resolvedChannelThumbnailUrl == urlStr else { return }
+            dominantColors = colors
         }
     }
 }
 
 private struct PodcastAmbientBackgroundView: View {
-    let colorScheme: ColorScheme
+    let isNotesMode: Bool
+    let dominantColors: [Color]
     let uiImage: UIImage?
     let episodeId: String?
 
     var body: some View {
-        let isDark = colorScheme == .dark
         GeometryReader { geo in
             ZStack {
-                AudiaTheme.background
+                if let primary = dominantColors.first {
+                    let secondary = dominantColors.count > 1 ? dominantColors[1] : primary
+                    LinearGradient(
+                        stops: [
+                            .init(color: primary, location: 0.0),
+                            .init(color: primary, location: 0.42),
+                            .init(color: secondary, location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                } else {
+                    Color(white: 0.12)
+                }
 
                 if let uiImage {
                     Image(uiImage: uiImage)
@@ -885,24 +906,18 @@ private struct PodcastAmbientBackgroundView: View {
                         .scaledToFill()
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
-                        .saturation(isDark ? 1.45 : 1.15)
-                        .blur(radius: 85)
-                        .scaleEffect(1.3)
-                        .opacity(isDark ? 0.55 : 0.24)
+                        .saturation(isNotesMode ? 1.4 : 1.3)
+                        .blur(radius: 80)
+                        .scaleEffect(isNotesMode ? 1.32 : 1.22)
+                        .opacity(isNotesMode ? 0.36 : 0.24)
                 }
 
                 LinearGradient(
-                    stops: isDark
-                        ? [
-                            .init(color: Color.black.opacity(0.28), location: 0.0),
-                            .init(color: Color.black.opacity(0.15), location: 0.45),
-                            .init(color: Color.black.opacity(0.52), location: 1.0)
-                        ]
-                        : [
-                            .init(color: Color.white.opacity(0.55), location: 0.0),
-                            .init(color: Color.white.opacity(0.38), location: 0.45),
-                            .init(color: Color.white.opacity(0.65), location: 1.0)
-                        ],
+                    stops: [
+                        .init(color: Color.black.opacity(isNotesMode ? 0.24 : 0.14), location: 0.0),
+                        .init(color: Color.black.opacity(isNotesMode ? 0.08 : 0.0), location: 0.35),
+                        .init(color: Color.black.opacity(isNotesMode ? 0.22 : 0.12), location: 1.0)
+                    ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -911,7 +926,8 @@ private struct PodcastAmbientBackgroundView: View {
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
-        .animation(.easeInOut(duration: 0.55), value: episodeId)
+        .animation(.easeInOut(duration: 0.65), value: episodeId)
+        .animation(.easeInOut(duration: 0.42), value: isNotesMode)
     }
 }
 

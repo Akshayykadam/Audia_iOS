@@ -58,13 +58,13 @@ extension View {
     }
 
     /// Circular iOS 26 Liquid Glass treatment with an ultra-thin material fallback.
-    func audiaGlassCircle(isActive: Bool = false, isInteractive: Bool = false) -> some View {
-        modifier(AudiaGlassCircleModifier(isActive: isActive, isInteractive: isInteractive))
+    func audiaGlassCircle(isActive: Bool = false, isInteractive: Bool = false, tint: Color? = nil) -> some View {
+        modifier(AudiaGlassCircleModifier(isActive: isActive, isInteractive: isInteractive, tint: tint))
     }
 
     /// Capsule iOS 26 Liquid Glass treatment with an ultra-thin material fallback.
-    func audiaGlassCapsule(isActive: Bool = false, isInteractive: Bool = false) -> some View {
-        modifier(AudiaGlassCapsuleModifier(isActive: isActive, isInteractive: isInteractive))
+    func audiaGlassCapsule(isActive: Bool = false, isInteractive: Bool = false, tint: Color? = nil) -> some View {
+        modifier(AudiaGlassCapsuleModifier(isActive: isActive, isInteractive: isInteractive, tint: tint))
     }
 
     /// Rounded-rectangle iOS 26 Liquid Glass card treatment with an ultra-thin material fallback.
@@ -111,12 +111,19 @@ struct AudiaGlassCardModifier: ViewModifier {
 struct AudiaGlassCapsuleModifier: ViewModifier {
     var isActive: Bool = false
     var isInteractive: Bool = true
+    var tint: Color? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            if colorScheme == .dark {
+            if let tint {
+                content
+                    .glassEffect(
+                        .regular.tint(tint).interactive(isInteractive),
+                        in: .capsule
+                    )
+            } else if colorScheme == .dark {
                 let darkTint = isActive
                     ? Color.white.opacity(0.15)
                     : Color.black.opacity(0.72)
@@ -159,12 +166,19 @@ struct AudiaGlassCapsuleModifier: ViewModifier {
 struct AudiaGlassCircleModifier: ViewModifier {
     var isActive: Bool = false
     var isInteractive: Bool = false
+    var tint: Color? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            if colorScheme == .dark {
+            if let tint {
+                content
+                    .glassEffect(
+                        .regular.tint(tint).interactive(isInteractive),
+                        in: .circle
+                    )
+            } else if colorScheme == .dark {
                 let darkTint = isActive
                     ? Color.white.opacity(0.15)
                     : Color.black.opacity(0.72)
@@ -242,5 +256,58 @@ struct AppListBottomClearanceModifier: ViewModifier {
                     .allowsHitTesting(false)
             }
             .animation(.spring(response: 0.35, dampingFraction: 0.85), value: clearance)
+    }
+}
+
+/// Smooth top-edge fade scrim behind floating headers, extending past the status bar
+/// and softly fading out scrolled content below the header controls.
+struct AudiaTopFadeScrim: View {
+    var height: CGFloat = 175
+    var translucent: Bool = false
+    var opacity: Double = 1.0
+
+    var body: some View {
+        LinearGradient(
+            stops: translucent
+                ? [
+                    .init(color: AudiaTheme.background.opacity(0.90), location: 0.0),
+                    .init(color: AudiaTheme.background.opacity(0.72), location: 0.48),
+                    .init(color: AudiaTheme.background.opacity(0.35), location: 0.78),
+                    .init(color: AudiaTheme.background.opacity(0), location: 1.0)
+                ]
+                : [
+                    .init(color: AudiaTheme.background, location: 0.0),
+                    .init(color: AudiaTheme.background.opacity(0.95), location: 0.50),
+                    .init(color: AudiaTheme.background.opacity(0.62), location: 0.76),
+                    .init(color: AudiaTheme.background.opacity(0.22), location: 0.90),
+                    .init(color: AudiaTheme.background.opacity(0), location: 1.0)
+                ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .frame(height: height)
+        .opacity(opacity)
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
+    }
+}
+
+/// Subtle bottom-edge fade scrim behind the floating tab bar and mini player.
+struct AudiaBottomFadeScrim: View {
+    var height: CGFloat = 120
+
+    var body: some View {
+        LinearGradient(
+            stops: [
+                .init(color: AudiaTheme.background.opacity(0), location: 0.0),
+                .init(color: AudiaTheme.background.opacity(0.32), location: 0.45),
+                .init(color: AudiaTheme.background.opacity(0.68), location: 0.78),
+                .init(color: AudiaTheme.background.opacity(0.88), location: 1.0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .frame(height: height)
+        .allowsHitTesting(false)
     }
 }

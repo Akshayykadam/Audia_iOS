@@ -43,12 +43,12 @@ struct MiniPlayerBarView: View {
 
     private var barHeight: CGFloat {
         if isCompactInline { return 48 }
-        return isAccessory ? 52 : 54
+        return isAccessory ? 52 : 60
     }
 
     private var artworkSize: CGFloat {
         if isCompactInline { return 34 }
-        return 38
+        return 42
     }
 
     private var titleColor: Color {
@@ -72,11 +72,6 @@ struct MiniPlayerBarView: View {
         }
         .frame(height: barHeight)
         .frame(maxWidth: .infinity)
-        .overlay(alignment: .bottom) {
-            if !isCompactInline {
-                MiniPlayerProgressBar()
-            }
-        }
 
         Group {
             if isAccessory {

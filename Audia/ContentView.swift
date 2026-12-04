@@ -57,46 +57,56 @@ struct ContentView: View {
                 .background(AudiaTheme.background.ignoresSafeArea())
             }
             .overlay(alignment: .bottom) {
-                // Floating 72pt Mini Player above the detached-Search Liquid Glass tab bar
-                VStack(spacing: 8) {
-                    if shouldShowPodcastMiniPlayer {
-                        PodcastMiniPlayerBar {
-                            UIApplication.shared.sendAction(
-                                #selector(UIResponder.resignFirstResponder),
-                                to: nil,
-                                from: nil,
-                                for: nil
-                            )
-                            withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                                podcastPlayer.isFullPlayerPresented = true
-                            }
-                        }
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                    } else if nowPlaying.isBarPresented {
-                        MiniPlayerBarView(overrideColorScheme: colorScheme, onExpand: {
-                            UIApplication.shared.sendAction(
-                                #selector(UIResponder.resignFirstResponder),
-                                to: nil,
-                                from: nil,
-                                for: nil
-                            )
-                            withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                                isExpanded = true
-                            }
-                        })
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
+                let hasMiniPlayer = shouldShowPodcastMiniPlayer || nowPlaying.isBarPresented
+                let bottomScrimHeight: CGFloat = (hasMiniPlayer && router.isAtRootTab)
+                    ? 150
+                    : ((hasMiniPlayer || router.isAtRootTab) ? 115 : 72)
 
-                    if router.isAtRootTab {
-                        AudiaSolidTabBar(selectedTab: $selectedTab)
+                ZStack(alignment: .bottom) {
+                    AudiaBottomFadeScrim(height: bottomScrimHeight)
+                        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: bottomScrimHeight)
+
+                    // Floating 72pt Mini Player above the detached-Search Liquid Glass tab bar
+                    VStack(spacing: 8) {
+                        if shouldShowPodcastMiniPlayer {
+                            PodcastMiniPlayerBar {
+                                UIApplication.shared.sendAction(
+                                    #selector(UIResponder.resignFirstResponder),
+                                    to: nil,
+                                    from: nil,
+                                    for: nil
+                                )
+                                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                                    podcastPlayer.isFullPlayerPresented = true
+                                }
+                            }
                             .transition(.move(edge: .bottom).combined(with: .opacity))
+                        } else if nowPlaying.isBarPresented {
+                            MiniPlayerBarView(overrideColorScheme: colorScheme, onExpand: {
+                                UIApplication.shared.sendAction(
+                                    #selector(UIResponder.resignFirstResponder),
+                                    to: nil,
+                                    from: nil,
+                                    for: nil
+                                )
+                                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                                    isExpanded = true
+                                }
+                            })
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+
+                        if router.isAtRootTab {
+                            AudiaSolidTabBar(selectedTab: $selectedTab)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
                     }
+                    .padding(.bottom, {
+                        let controlsBottomPadding: CGFloat = bottomInset > 0 ? 18 : 10
+                        return router.isAtRootTab ? controlsBottomPadding : (bottomInset > 0 ? bottomInset + 6 : 14)
+                    }())
+                    .animation(.spring(response: 0.35, dampingFraction: 0.85), value: router.isAtRootTab)
                 }
-                .padding(.bottom, {
-                    let controlsBottomPadding: CGFloat = bottomInset > 0 ? 18 : 10
-                    return router.isAtRootTab ? controlsBottomPadding : (bottomInset > 0 ? bottomInset + 6 : 14)
-                }())
-                .animation(.spring(response: 0.35, dampingFraction: 0.85), value: router.isAtRootTab)
                 .ignoresSafeArea(.keyboard, edges: .bottom)
             }
             .ignoresSafeArea(edges: .bottom)

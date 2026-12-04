@@ -148,19 +148,7 @@ struct HistoryScreenView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(alignment: .top) {
-            LinearGradient(
-                stops: [
-                    .init(color: AudiaTheme.background, location: 0.0),
-                    .init(color: AudiaTheme.background.opacity(0.92), location: 0.48),
-                    .init(color: AudiaTheme.background.opacity(0.55), location: 0.78),
-                    .init(color: AudiaTheme.background.opacity(0), location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: 135)
-            .ignoresSafeArea(edges: .top)
-            .allowsHitTesting(false)
+            AudiaTopFadeScrim()
         }
     }
 
