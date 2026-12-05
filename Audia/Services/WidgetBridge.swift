@@ -17,10 +17,23 @@ import ActivityKit
 final class WidgetBridge {
     static let shared = WidgetBridge()
 
+    private struct PlaybackSnapshot: Equatable {
+        let videoId: String
+        let title: String
+        let artist: String
+        let album: String
+        let durationSec: Int
+        let currentTimeSec: Int
+        let isPlaying: Bool
+        let artworkFileName: String?
+    }
+
     private let store = WidgetDataStore.shared
     private var lastSavedArtworkId: String?
     private var lastArtworkData: Data?
     private var lastArtworkDataVideoId: String?
+    private var inFlightArtworkVideoId: String?
+    private var lastSyncedSnapshot: PlaybackSnapshot?
     private var isListening = false
 
     private init() {}
@@ -59,9 +72,22 @@ final class WidgetBridge {
 
     func syncPlayback(from nowPlaying: NowPlaying) {
         guard let videoId = nowPlaying.videoId, !videoId.isEmpty else {
-            let emptyState = WidgetPlaybackState.placeholder
-            store.writePlaybackState(emptyState)
-            reloadNowPlayingWidgets()
+            let emptySnapshot = PlaybackSnapshot(
+                videoId: "",
+                title: "",
+                artist: "",
+                album: "",
+                durationSec: 0,
+                currentTimeSec: 0,
+                isPlaying: false,
+                artworkFileName: nil
+            )
+            if lastSyncedSnapshot != emptySnapshot {
+                lastSyncedSnapshot = emptySnapshot
+                let emptyState = WidgetPlaybackState.placeholder
+                store.writePlaybackState(emptyState)
+                reloadNowPlayingWidgets()
+            }
             endLiveActivity()
             return
         }
@@ -69,8 +95,12 @@ final class WidgetBridge {
         var artworkFileName: String?
         var artworkData: Data?
         if let image = nowPlaying.thumbnailUIImage {
-            artworkFileName = store.saveArtwork(image: image, for: videoId)
-            lastSavedArtworkId = videoId
+            if lastSavedArtworkId == videoId {
+                artworkFileName = "\(videoId).jpg"
+            } else {
+                artworkFileName = store.saveArtwork(image: image, for: videoId)
+                lastSavedArtworkId = videoId
+            }
             if lastArtworkDataVideoId == videoId, let cached = lastArtworkData {
                 artworkData = cached
             } else {
@@ -101,11 +131,19 @@ final class WidgetBridge {
             ?? AlbumArtworkStore.shared.resolvedURL(for: rawThumbUrl)
             ?? rawThumbUrl
 
-        if artworkData == nil {
+        if artworkData == nil, inFlightArtworkVideoId != videoId {
             let thumbUrl = currentThumbUrl ?? "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg"
             if let url = URL(string: thumbUrl) {
+                inFlightArtworkVideoId = videoId
                 Task { [weak self] in
                     guard let self else { return }
+                    defer {
+                        Task { @MainActor [weak self] in
+                            if self?.inFlightArtworkVideoId == videoId {
+                                self?.inFlightArtworkVideoId = nil
+                            }
+                        }
+                    }
                     if let (data, _) = try? await URLSession.shared.data(from: url),
                        let img = UIImage(data: data) {
                         await MainActor.run {
@@ -116,10 +154,25 @@ final class WidgetBridge {
             }
         }
 
+        let resolvedTitle = nowPlaying.title.isEmpty ? "Unknown Title" : nowPlaying.title
+        let resolvedArtist = nowPlaying.artist.isEmpty ? "Unknown Artist" : nowPlaying.artist
+        let snapshot = PlaybackSnapshot(
+            videoId: videoId,
+            title: resolvedTitle,
+            artist: resolvedArtist,
+            album: nowPlaying.albumTitle,
+            durationSec: Int(nowPlaying.duration.rounded()),
+            currentTimeSec: Int(nowPlaying.currentTime.rounded()),
+            isPlaying: nowPlaying.isPlaying,
+            artworkFileName: artworkFileName
+        )
+        guard lastSyncedSnapshot != snapshot else { return }
+        lastSyncedSnapshot = snapshot
+
         let state = WidgetPlaybackState(
             videoId: videoId,
-            title: nowPlaying.title.isEmpty ? "Unknown Title" : nowPlaying.title,
-            artist: nowPlaying.artist.isEmpty ? "Unknown Artist" : nowPlaying.artist,
+            title: resolvedTitle,
+            artist: resolvedArtist,
             album: nowPlaying.albumTitle,
             duration: nowPlaying.duration,
             currentTime: nowPlaying.currentTime,

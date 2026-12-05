@@ -218,24 +218,36 @@ private struct WindowTintView: UIViewRepresentable {
         return customTint
     }
 
+    final class Coordinator {
+        var lastStyle: UIUserInterfaceStyle?
+        var lastTint: UIColor?
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         view.isUserInteractionEnabled = false
         view.backgroundColor = .clear
-        let tint = resolvedTint
-        DispatchQueue.main.async {
-            view.window?.overrideUserInterfaceStyle = uiStyle
-            view.window?.tintColor = tint
-            UITabBar.appearance().tintColor = tint
-        }
+        applyAppearance(to: view, coordinator: context.coordinator)
         return view
     }
 
     func updateUIView(_ uiView: UIView, context: Context) {
+        applyAppearance(to: uiView, coordinator: context.coordinator)
+    }
+
+    private func applyAppearance(to view: UIView, coordinator: Coordinator) {
+        let style = uiStyle
         let tint = resolvedTint
+        guard coordinator.lastStyle != style || coordinator.lastTint != tint else { return }
+        coordinator.lastStyle = style
+        coordinator.lastTint = tint
         DispatchQueue.main.async {
-            uiView.window?.overrideUserInterfaceStyle = uiStyle
-            uiView.window?.tintColor = tint
+            view.window?.overrideUserInterfaceStyle = style
+            view.window?.tintColor = tint
             UITabBar.appearance().tintColor = tint
         }
     }

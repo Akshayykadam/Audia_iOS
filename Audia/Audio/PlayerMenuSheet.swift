@@ -758,7 +758,6 @@ final class SystemVolumeObserver: ObservableObject {
 
     init() {
         let session = AVAudioSession.sharedInstance()
-        try? session.setActive(true)
         self.volume = session.outputVolume
         self.observation = session.observe(\.outputVolume, options: [.new]) { [weak self] audioSession, _ in
             let newVolume = audioSession.outputVolume

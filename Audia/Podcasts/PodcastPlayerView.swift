@@ -142,8 +142,6 @@ struct PodcastFullPlayerView: View {
     @State private var player = PodcastPlayerController.shared
 
     @State private var collapseOffset: CGFloat = 0
-    @State private var editingProgress: Float = 0
-    @State private var isEditingSlider = false
     @State private var showNotes = false
     @State private var showQueue = false
     @State private var backdropImage: UIImage?
@@ -315,8 +313,11 @@ struct PodcastFullPlayerView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         }
 
-        progressSection(horizontalPadding: horizontalPadding)
-            .padding(.bottom, isCompact ? 14 : 24)
+        PodcastProgressSlider(
+            horizontalPadding: horizontalPadding,
+            accentColor: dominantColors.first ?? effectiveAccent
+        )
+        .padding(.bottom, isCompact ? 14 : 24)
 
         podcastTransportRow(isCompact: isCompact)
 
@@ -435,9 +436,8 @@ struct PodcastFullPlayerView: View {
     @ViewBuilder
     private var immersiveChannelArtwork: some View {
         if let uiImage = backdropImage {
-            let cropped = uiImage.centerCroppedSquare()
             GeometryReader { geo in
-                Image(uiImage: cropped)
+                Image(uiImage: uiImage)
                     .resizable()
                     .scaledToFill()
                     .frame(width: geo.size.width, height: geo.size.height)
@@ -552,45 +552,6 @@ struct PodcastFullPlayerView: View {
         }
         .buttonStyle(BouncyScaleButtonStyle(scale: 0.85))
         .accessibilityLabel("Download episode")
-    }
-
-    // MARK: - Progress Bar (Shared Music ProgressBar Component)
-
-    private func progressSection(horizontalPadding: CGFloat) -> some View {
-        let current = isEditingSlider ? TimeInterval(editingProgress) * player.duration : player.currentTime
-        let remaining = max(0, player.duration - current)
-        return VStack(spacing: 6) {
-            ProgressBar(
-                progress: Binding(
-                    get: { isEditingSlider ? editingProgress : Float(player.progress) },
-                    set: { editingProgress = $0 }
-                ),
-                accentColor: dominantColors.first ?? effectiveAccent,
-                isPlaying: player.isPlaying,
-                onEditingChanged: { editing in
-                    if editing {
-                        editingProgress = Float(player.progress)
-                    } else {
-                        let target = TimeInterval(editingProgress) * player.duration
-                        player.seek(to: target)
-                    }
-                    isEditingSlider = editing
-                }
-            )
-
-            HStack {
-                Text(DurationFormat.playbackTime(current))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(Color.white.opacity(0.76))
-
-                Spacer()
-
-                Text(player.duration > 0 ? "-\(DurationFormat.playbackTime(remaining))" : "0:00")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(Color.white.opacity(0.76))
-            }
-        }
-        .padding(.horizontal, horizontalPadding)
     }
 
     // MARK: - Transport Controls Row (Matches PlaybackControlsRow Geometry)
@@ -865,14 +826,59 @@ struct PodcastFullPlayerView: View {
         guard urlStr != loadedBackdropUrl else { return }
         if let img = try? await ImagePipeline.shared.image(for: url) {
             guard player.resolvedChannelThumbnailUrl == urlStr else { return }
-            loadedBackdropUrl = urlStr
-            backdropImage = img
-            let colors = await Task.detached(priority: .userInitiated) {
-                img.extractDominantColors()
+            let processed = await Task.detached(priority: .userInitiated) {
+                (cropped: img.centerCroppedSquare(), colors: img.extractDominantColors())
             }.value
             guard player.resolvedChannelThumbnailUrl == urlStr else { return }
-            dominantColors = colors
+            loadedBackdropUrl = urlStr
+            backdropImage = processed.cropped
+            dominantColors = processed.colors
         }
+    }
+}
+
+private struct PodcastProgressSlider: View {
+    let horizontalPadding: CGFloat
+    let accentColor: Color
+    @State private var player = PodcastPlayerController.shared
+    @State private var editingProgress: Float = 0
+    @State private var isEditingSlider = false
+
+    var body: some View {
+        let current = isEditingSlider ? TimeInterval(editingProgress) * player.duration : player.currentTime
+        let remaining = max(0, player.duration - current)
+        VStack(spacing: 6) {
+            ProgressBar(
+                progress: Binding(
+                    get: { isEditingSlider ? editingProgress : Float(player.progress) },
+                    set: { editingProgress = $0 }
+                ),
+                accentColor: accentColor,
+                isPlaying: player.isPlaying,
+                onEditingChanged: { editing in
+                    if editing {
+                        editingProgress = Float(player.progress)
+                    } else {
+                        let target = TimeInterval(editingProgress) * player.duration
+                        player.seek(to: target)
+                    }
+                    isEditingSlider = editing
+                }
+            )
+
+            HStack {
+                Text(DurationFormat.playbackTime(current))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(Color.white.opacity(0.76))
+
+                Spacer()
+
+                Text(player.duration > 0 ? "-\(DurationFormat.playbackTime(remaining))" : "0:00")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(Color.white.opacity(0.76))
+            }
+        }
+        .padding(.horizontal, horizontalPadding)
     }
 }
 

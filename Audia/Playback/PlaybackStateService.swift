@@ -14,7 +14,9 @@ actor PlaybackStateService {
     private let historyDurationThreshold: TimeInterval = 30
     private var currentVideoId: String?
     private var playbackStartTime: Date?
+    private var accumulatedPlayTimeMs: Int64 = 0
     private var isTracking = false
+    private var isPaused = false
     private var hasRecordedPlayback = false
     private var periodicCheckTask: Task<Void, Never>?
     private var bankedPlayTimeMs: Int64 = 0
@@ -24,22 +26,53 @@ actor PlaybackStateService {
     func startTracking(videoId: String) {
         currentVideoId = videoId
         playbackStartTime = Date()
+        accumulatedPlayTimeMs = 0
         isTracking = true
+        isPaused = false
         hasRecordedPlayback = false
         bankedPlayTimeMs = 0
         Log.playbackState.debug("Started tracking videoId=\(videoId)")
 
+        startPeriodicCheckLoop()
+    }
+
+    func setPaused(_ paused: Bool) async {
+        guard isTracking, let videoId = currentVideoId else { return }
+        if paused {
+            guard !isPaused else { return }
+            isPaused = true
+            periodicCheckTask?.cancel()
+            periodicCheckTask = nil
+            if let start = playbackStartTime {
+                accumulatedPlayTimeMs += max(0, Int64(Date().timeIntervalSince(start) * 1000))
+                playbackStartTime = nil
+            }
+            await bankPlayTime(videoId: videoId, elapsedMs: accumulatedPlayTimeMs, minimumMs: 1_000)
+        } else {
+            guard isPaused else { return }
+            isPaused = false
+            playbackStartTime = Date()
+            startPeriodicCheckLoop()
+        }
+    }
+
+    private func currentElapsedMs() -> Int64 {
+        let activeMs = playbackStartTime.map { max(0, Int64(Date().timeIntervalSince($0) * 1000)) } ?? 0
+        return accumulatedPlayTimeMs + activeMs
+    }
+
+    private func startPeriodicCheckLoop() {
         periodicCheckTask?.cancel()
         periodicCheckTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
-                guard let self, let start = await self.playbackStartTime, await self.isTracking else { return }
-                let elapsed = Date().timeIntervalSince(start)
+                guard let self, await self.isTracking, !(await self.isPaused) else { return }
+                let elapsedMs = await self.currentElapsedMs()
                 let current = await self.currentVideoId ?? ""
                 // Bank every 5s chunk so skipped tracks still count toward Top 100.
-                await self.bankPlayTime(videoId: current, elapsedMs: Int64(elapsed * 1000), minimumMs: 5_000)
-                if elapsed >= self.historyDurationThreshold, !(await self.hasRecordedPlayback) {
-                    await self.firePlayback(videoId: current, playTimeMs: Int64(elapsed * 1000))
+                await self.bankPlayTime(videoId: current, elapsedMs: elapsedMs, minimumMs: 5_000)
+                if TimeInterval(elapsedMs) / 1000.0 >= self.historyDurationThreshold, !(await self.hasRecordedPlayback) {
+                    await self.firePlayback(videoId: current, playTimeMs: elapsedMs)
                 }
             }
         }
@@ -49,19 +82,20 @@ actor PlaybackStateService {
         periodicCheckTask?.cancel()
         periodicCheckTask = nil
 
-        guard isTracking, let videoId = currentVideoId, let start = playbackStartTime else {
+        guard isTracking, let videoId = currentVideoId else {
             Log.playbackState.debug("stopTracking called but no active tracking")
             reset()
             return
         }
-        let elapsed = Date().timeIntervalSince(start)
+        let elapsedMs = currentElapsedMs()
+        let elapsed = TimeInterval(elapsedMs) / 1000.0
         Log.playbackState.debug("Stopped tracking videoId=\(videoId) totalElapsed=\(String(format: "%.1f", elapsed))s")
         defer { reset() }
 
         // Bank the remainder first (down to 1s) so short plays count.
-        await bankPlayTime(videoId: videoId, elapsedMs: Int64(elapsed * 1000), minimumMs: 1_000)
+        await bankPlayTime(videoId: videoId, elapsedMs: elapsedMs, minimumMs: 1_000)
         if elapsed >= historyDurationThreshold, !hasRecordedPlayback {
-            await firePlayback(videoId: videoId, playTimeMs: Int64(elapsed * 1000))
+            await firePlayback(videoId: videoId, playTimeMs: elapsedMs)
         } else if elapsed < historyDurationThreshold {
             Log.playbackState.debug(
                 "Elapsed \(String(format: "%.1f", elapsed))s below threshold \(self.historyDurationThreshold)s — skipping history recording"
@@ -207,7 +241,9 @@ actor PlaybackStateService {
     private func reset() {
         currentVideoId = nil
         playbackStartTime = nil
+        accumulatedPlayTimeMs = 0
         isTracking = false
+        isPaused = false
         bankedPlayTimeMs = 0
     }
 }

@@ -150,6 +150,8 @@ private final class RenderDSPState: @unchecked Sendable {
     private let delayR: UnsafeMutablePointer<Float>
     private var delayCursor = 0
 
+    private let decodeCondition = NSCondition()
+
     var onEndOfFile: (@Sendable () -> Void)?
 
     init() {
@@ -173,6 +175,37 @@ private final class RenderDSPState: @unchecked Sendable {
     func setClockBase(_ seconds: TimeInterval) {
         framesRendered.store(0, ordering: .releasing)
         baseTimeHundredthsMs.store(Int64((max(0, seconds) * 100_000.0).rounded()), ordering: .releasing)
+    }
+
+    func wakeDecoder() {
+        decodeCondition.lock()
+        decodeCondition.broadcast()
+        decodeCondition.unlock()
+    }
+
+    /// Blocks with zero wakeups while paused, or with a coarse interval while playing,
+    /// waking immediately on cancel, seek, or unpause. Never called from the audio render thread.
+    func waitForDecoder(
+        session: DecodeSessionState,
+        interval: TimeInterval = 0.15,
+        until ready: () -> Bool
+    ) {
+        while !session.cancelled.load(ordering: .acquiring)
+            && session.pendingSeek.load(ordering: .acquiring) < 0
+            && !ready() {
+            decodeCondition.lock()
+            if session.cancelled.load(ordering: .acquiring)
+                || session.pendingSeek.load(ordering: .acquiring) >= 0 {
+                decodeCondition.unlock()
+                break
+            }
+            if isPaused.load(ordering: .acquiring) {
+                decodeCondition.wait()
+            } else if !ready() {
+                decodeCondition.wait(until: Date(timeIntervalSinceNow: interval))
+            }
+            decodeCondition.unlock()
+        }
     }
 
     func beginFlush() {
@@ -345,9 +378,14 @@ final class NativeAudioEngine {
 
         dspRef.onEndOfFile = { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self, self.isPlaying else { return }
+                guard let self else { return }
+                self.dsp.wakeDecoder()
+                guard self.isPlaying else { return }
                 self.isPlaying = false
                 self.dsp.isPaused.store(true, ordering: .releasing)
+                if self.engine.isRunning {
+                    self.engine.stop()
+                }
                 self.onEndOfFile?(false)
             }
         }
@@ -413,6 +451,7 @@ final class NativeAudioEngine {
     private func startEngineIfNeeded() {
         guard !engine.isRunning else { return }
         do {
+            engine.prepare()
             try engine.start()
         } catch {
             Log.player.error("AVAudioEngine start failed: \(error.localizedDescription)")
@@ -425,6 +464,7 @@ final class NativeAudioEngine {
         activeGeneration &+= 1
         let gen = activeGeneration
         activeSession?.cancel()
+        dsp.wakeDecoder()
 
         let session = DecodeSessionState()
         activeSession = session
@@ -480,6 +520,10 @@ final class NativeAudioEngine {
                         self.isSeeking = false
                         self.isPlaying = false
                         self.dsp.isPaused.store(true, ordering: .releasing)
+                        if self.engine.isRunning {
+                            self.engine.stop()
+                        }
+                        self.dsp.wakeDecoder()
                         self.onEndOfFile?(true)
                     }
                 }
@@ -490,7 +534,12 @@ final class NativeAudioEngine {
     func setPaused(_ paused: Bool) {
         isPlaying = !paused
         dsp.isPaused.store(paused, ordering: .releasing)
-        if !paused {
+        if paused {
+            if engine.isRunning {
+                engine.stop()
+            }
+        } else {
+            dsp.wakeDecoder()
             startEngineIfNeeded()
         }
     }
@@ -504,10 +553,11 @@ final class NativeAudioEngine {
         isSeeking = false
         currentURL = nil
         dsp.isPaused.store(true, ordering: .releasing)
+        dsp.wakeDecoder()
         dsp.beginFlush()
         dsp.endFlush()
         if engine.isRunning {
-            engine.pause()
+            engine.stop()
         }
     }
 
@@ -516,6 +566,7 @@ final class NativeAudioEngine {
         isSeeking = true
         dsp.setClockBase(clamped)
         activeSession?.pendingSeek.store(Int64((clamped * 100_000.0).rounded()), ordering: .releasing)
+        dsp.wakeDecoder()
     }
 
     func setSpeed(_ speed: Double) {
@@ -816,7 +867,9 @@ final class NativeAudioEngine {
                 )
                 offset += written
                 if offset < total {
-                    Thread.sleep(forTimeInterval: 0.005)
+                    dsp.waitForDecoder(session: session, interval: 0.05) {
+                        dsp.ring.availableToWrite > 0
+                    }
                 }
             }
         }
@@ -843,13 +896,16 @@ final class NativeAudioEngine {
             if reachedEOF {
                 // Keep thread alive briefly only if user seeks back before EOF drains
                 if dsp.eofDelivered.load(ordering: .acquiring) { break }
-                Thread.sleep(forTimeInterval: 0.02)
+                dsp.waitForDecoder(session: session, interval: 0.1) {
+                    dsp.eofDelivered.load(ordering: .acquiring)
+                }
                 continue
             }
 
-            while dsp.ring.availableToWrite < 16_384 && !session.cancelled.load(ordering: .acquiring) {
-                if session.pendingSeek.load(ordering: .acquiring) >= 0 { break }
-                Thread.sleep(forTimeInterval: 0.008)
+            if dsp.ring.availableToWrite < 16_384 {
+                dsp.waitForDecoder(session: session, interval: 0.15) {
+                    dsp.ring.availableToWrite >= 16_384
+                }
             }
             if session.pendingSeek.load(ordering: .acquiring) >= 0 { continue }
             if session.cancelled.load(ordering: .acquiring) { break }
@@ -878,8 +934,13 @@ final class NativeAudioEngine {
                             samplesWritten += Int64(flushed)
                             var off = 0
                             while off < Int(flushed) && !session.cancelled.load(ordering: .acquiring) {
+                                if session.pendingSeek.load(ordering: .acquiring) >= 0 { break }
                                 off += dsp.ring.write(leftSrc: scratchL + off, rightSrc: scratchR + off, count: Int(flushed) - off)
-                                if off < Int(flushed) { Thread.sleep(forTimeInterval: 0.005) }
+                                if off < Int(flushed) {
+                                    dsp.waitForDecoder(session: session, interval: 0.05) {
+                                        dsp.ring.availableToWrite > 0
+                                    }
+                                }
                             }
                         }
                     }

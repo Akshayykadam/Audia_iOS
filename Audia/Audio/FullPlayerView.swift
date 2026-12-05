@@ -597,9 +597,8 @@ private struct LyricsAmbientBackgroundView: View {
     private var artworkImage: some View {
         ZStack {
             if let uiImage = np.thumbnailUIImage {
-                let cropped = uiImage.centerCroppedSquare()
                 GeometryReader { geo in
-                    Image(uiImage: cropped)
+                    Image(uiImage: uiImage)
                         .resizable()
                         .scaledToFill()
                         .frame(width: geo.size.width, height: geo.size.height)

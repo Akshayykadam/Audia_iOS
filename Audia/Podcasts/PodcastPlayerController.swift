@@ -4,6 +4,7 @@
 //
 
 import AVFoundation
+import Combine
 import Foundation
 import MediaPlayer
 import Nuke
@@ -153,6 +154,11 @@ final class PodcastPlayerController {
 
     private var resolveTask: Task<Void, Never>?
     private var progressTimer: Timer?
+    private var sleepTimerTask: Task<Void, Never>?
+    private var idleAudioDeactivationTask: Task<Void, Never>?
+    private var sleepTimerBackgroundStartedAt: Date?
+    private var isAppBackgrounded = false
+    private var lastEpisodeSaveAt: Date = .distantPast
     private var pendingSeek: (target: TimeInterval, deadline: Date)?
     private var nowPlayingInfo: [String: Any] = [:]
     private var cachedArtworkImage: UIImage?
@@ -202,11 +208,16 @@ final class PodcastPlayerController {
                 self.currentVideoId = nil
                 self.isPlaying = false
                 self.desiredPlaying = false
+                self.stopProgressTimer()
+                self.cancelSleepTimerTask()
                 self.errorMessage = "Playback failed for this episode."
+                self.deactivateAudioSessionIfIdle()
                 return
             }
             self.isPlaying = false
             self.desiredPlaying = false
+            self.stopProgressTimer()
+            self.cancelSleepTimerTask()
             if let finishedId {
                 Task { @MainActor in
                     await EpisodePlaybackStore.shared.markPlayed(videoId: finishedId)
@@ -216,12 +227,14 @@ final class PodcastPlayerController {
             if case .endOfEpisode = self.sleepTimerOption {
                 self.sleepTimerOption = .off
                 self.sleepTimerRemaining = nil
+                self.deactivateAudioSessionIfIdle()
                 return
             }
             if self.hasNext {
                 self.playNext()
             } else {
                 self.updateNowPlayingProgress()
+                self.deactivateAudioSessionIfIdle()
             }
         }
         return engine
@@ -264,7 +277,19 @@ final class PodcastPlayerController {
         audioEngine.setPaused(paused)
         isPlaying = !paused
         if paused {
+            stopProgressTimer()
+            cancelSleepTimerTask()
             saveCurrentPositionNow()
+            if isAppBackgrounded {
+                scheduleIdleAudioDeactivation()
+            }
+        } else {
+            idleAudioDeactivationTask?.cancel()
+            idleAudioDeactivationTask = nil
+            syncProgressTimerState()
+            if isAppBackgrounded {
+                scheduleBackgroundSleepTimerIfNeeded()
+            }
         }
         updateNowPlayingMetadata()
     }
@@ -275,6 +300,8 @@ final class PodcastPlayerController {
         isActiveAudioSession = false
         ownsRemoteCommands = false
         clearRemoteCommands()
+        stopProgressTimer()
+        cancelSleepTimerTask()
         if isPlaying {
             desiredPlaying = false
             audioEngine.setPaused(true)
@@ -339,11 +366,15 @@ final class PodcastPlayerController {
 
     func setSleepTimer(_ option: SleepTimerOption) {
         sleepTimerOption = option
+        cancelSleepTimerTask()
         switch option {
         case .off:
             sleepTimerRemaining = nil
         case .minutes(let mins):
             sleepTimerRemaining = TimeInterval(mins * 60)
+            if isAppBackgrounded && isPlaying {
+                scheduleBackgroundSleepTimerIfNeeded()
+            }
         case .endOfEpisode:
             sleepTimerRemaining = nil
         }
@@ -394,7 +425,7 @@ final class PodcastPlayerController {
         isPlaying = true
         cachedArtworkImage = nil
         cachedArtworkUrl = nil
-        startProgressTimer()
+        syncProgressTimerState()
         updateNowPlayingMetadata()
 
         resolveTask = Task { [weak self] in
@@ -457,6 +488,8 @@ final class PodcastPlayerController {
                 self.isLoading = false
                 self.isPlaying = false
                 self.desiredPlaying = false
+                self.stopProgressTimer()
+                self.cancelSleepTimerTask()
                 self.errorMessage = error.localizedDescription
                 Log.podcasts.error("Podcast stream resolve failed: \(error.localizedDescription)")
             }
@@ -464,6 +497,14 @@ final class PodcastPlayerController {
     }
 
     // MARK: - Progress & Sleep Timer
+
+    private func syncProgressTimerState() {
+        if isPlaying && !isAppBackgrounded && currentEpisode != nil {
+            startProgressTimer()
+        } else {
+            stopProgressTimer()
+        }
+    }
 
     private func startProgressTimer() {
         guard progressTimer == nil else { return }
@@ -474,25 +515,69 @@ final class PodcastPlayerController {
         }
     }
 
+    private func stopProgressTimer() {
+        progressTimer?.invalidate()
+        progressTimer = nil
+    }
+
+    private func scheduleBackgroundSleepTimerIfNeeded() {
+        cancelSleepTimerTask()
+        guard isPlaying,
+              case .minutes = sleepTimerOption,
+              let remaining = sleepTimerRemaining,
+              remaining > 0 else { return }
+        sleepTimerBackgroundStartedAt = Date()
+        sleepTimerTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(remaining))
+            guard let self, !Task.isCancelled, self.isPlaying else { return }
+            self.sleepTimerOption = .off
+            self.sleepTimerRemaining = nil
+            self.sleepTimerBackgroundStartedAt = nil
+            self.setPaused(true)
+        }
+    }
+
+    private func cancelSleepTimerTask() {
+        sleepTimerTask?.cancel()
+        sleepTimerTask = nil
+        if let startedAt = sleepTimerBackgroundStartedAt,
+           case .minutes = sleepTimerOption,
+           let remaining = sleepTimerRemaining {
+            let elapsed = Date().timeIntervalSince(startedAt)
+            sleepTimerRemaining = max(0, remaining - elapsed)
+        }
+        sleepTimerBackgroundStartedAt = nil
+    }
+
     private func tickProgress() {
-        guard currentEpisode != nil else { return }
+        guard currentEpisode != nil, isPlaying, !isAppBackgrounded else {
+            stopProgressTimer()
+            return
+        }
 
-        if isPlaying {
-            let pos = audioEngine.currentTime
-            let dur = audioEngine.duration
-            if dur > 0 { duration = dur }
-            if let seek = pendingSeek {
-                if abs(pos - seek.target) > 1.5, Date() < seek.deadline {
+        let pos = audioEngine.currentTime
+        let dur = audioEngine.duration
+        if dur > 0, abs(duration - dur) > 0.05 { duration = dur }
+        if let seek = pendingSeek {
+            if abs(pos - seek.target) > 1.5, Date() < seek.deadline {
+                if abs(currentTime - seek.target) > 0.05 {
                     currentTime = seek.target
-                } else {
-                    pendingSeek = nil
-                    currentTime = max(0, pos)
                 }
-            } else if pos >= 0 {
-                currentTime = pos
+            } else {
+                pendingSeek = nil
+                let nextPos = max(0, pos)
+                if abs(currentTime - nextPos) > 0.05 {
+                    currentTime = nextPos
+                }
             }
+        } else if pos >= 0, abs(currentTime - pos) > 0.05 {
+            currentTime = pos
+        }
 
-            if let ep = currentEpisode, duration > 0, currentTime > 0 {
+        if let ep = currentEpisode, duration > 0, currentTime > 0 {
+            let now = Date()
+            if now.timeIntervalSince(lastEpisodeSaveAt) >= 5.0 {
+                lastEpisodeSaveAt = now
                 let vid = ep.videoId
                 let pos = currentTime
                 let dur = duration
@@ -500,20 +585,16 @@ final class PodcastPlayerController {
                     await EpisodePlaybackStore.shared.savePosition(videoId: vid, position: pos, duration: dur)
                 }
             }
+        }
 
-            if case .minutes = sleepTimerOption, let remaining = sleepTimerRemaining {
-                let next = remaining - 0.5
-                if next <= 0 {
-                    sleepTimerOption = .off
-                    sleepTimerRemaining = nil
-                    setPaused(true)
-                } else {
-                    sleepTimerRemaining = next
-                }
-            }
-
-            if isActiveAudioSession {
-                updateNowPlayingProgress()
+        if case .minutes = sleepTimerOption, let remaining = sleepTimerRemaining {
+            let next = remaining - 0.5
+            if next <= 0 {
+                sleepTimerOption = .off
+                sleepTimerRemaining = nil
+                setPaused(true)
+            } else {
+                sleepTimerRemaining = next
             }
         }
     }
@@ -553,6 +634,8 @@ final class PodcastPlayerController {
     }
 
     private func assertAudioSession() {
+        idleAudioDeactivationTask?.cancel()
+        idleAudioDeactivationTask = nil
         let session = AVAudioSession.sharedInstance()
         do {
             if session.preferredSampleRate != 48_000 {
@@ -572,6 +655,24 @@ final class PodcastPlayerController {
             try session.setActive(true)
         } catch {
             Log.podcasts.error("Podcast AudioSession error: \(error.localizedDescription)")
+        }
+    }
+
+    private func deactivateAudioSessionIfIdle() {
+        guard !isPlaying,
+              !desiredPlaying,
+              !PlayerController.shared.desiredPlaying,
+              PlayerController.shared.playState.value != .playing else { return }
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private func scheduleIdleAudioDeactivation(delaySeconds: Double = 30) {
+        idleAudioDeactivationTask?.cancel()
+        guard !isPlaying, !desiredPlaying else { return }
+        idleAudioDeactivationTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delaySeconds))
+            guard let self, !Task.isCancelled else { return }
+            self.deactivateAudioSessionIfIdle()
         }
     }
 
@@ -599,6 +700,51 @@ final class PodcastPlayerController {
                 if shouldResume, self.isActiveAudioSession {
                     self.setPaused(false)
                 }
+            }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isAppBackgrounded = true
+                self.stopProgressTimer()
+                if self.isPlaying {
+                    self.currentTime = self.audioEngine.currentTime
+                    self.saveCurrentPositionNow()
+                    if self.isActiveAudioSession {
+                        self.updateNowPlayingProgress()
+                    }
+                    self.scheduleBackgroundSleepTimerIfNeeded()
+                } else if self.isActiveAudioSession {
+                    self.scheduleIdleAudioDeactivation()
+                }
+            }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isAppBackgrounded = false
+                self.idleAudioDeactivationTask?.cancel()
+                self.idleAudioDeactivationTask = nil
+                self.cancelSleepTimerTask()
+                if self.isPlaying {
+                    self.currentTime = self.audioEngine.currentTime
+                    let dur = self.audioEngine.duration
+                    if dur > 0 { self.duration = dur }
+                    if self.isActiveAudioSession {
+                        self.updateNowPlayingProgress()
+                    }
+                }
+                self.syncProgressTimerState()
             }
         }
     }

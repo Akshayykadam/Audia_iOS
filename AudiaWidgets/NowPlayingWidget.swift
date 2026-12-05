@@ -36,8 +36,8 @@ struct NowPlayingTimelineProvider: TimelineProvider {
 
         if baseState.isPlaying, baseState.duration > 0 {
             var entries: [NowPlayingEntry] = []
-            for step in 0..<12 {
-                let entryDate = now.addingTimeInterval(TimeInterval(step * 10))
+            for step in 0..<8 {
+                let entryDate = now.addingTimeInterval(TimeInterval(step * 30))
                 let steppedState = baseState.state(at: entryDate)
                 entries.append(NowPlayingEntry(date: entryDate, state: steppedState, artwork: artwork))
                 if steppedState.currentTime >= steppedState.duration {
@@ -47,8 +47,7 @@ struct NowPlayingTimelineProvider: TimelineProvider {
             completion(Timeline(entries: entries, policy: .atEnd))
         } else {
             let entry = NowPlayingEntry(date: now, state: baseState, artwork: artwork)
-            let nextUpdate = now.addingTimeInterval(60 * 15)
-            completion(Timeline(entries: [entry], policy: .after(nextUpdate)))
+            completion(Timeline(entries: [entry], policy: .never))
         }
     }
 }

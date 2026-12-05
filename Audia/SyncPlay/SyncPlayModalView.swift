@@ -8,6 +8,7 @@ import SwiftUI
 struct SyncPlayModalView: View {
     @Environment(SettingsStore.self) private var settings
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
 
     private let syncPlay = SyncPlayManager.shared
     @Namespace private var tabNamespace
@@ -77,12 +78,21 @@ struct SyncPlayModalView: View {
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: isEditingName)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: syncPlay.session != nil)
         .onAppear {
-            syncPlay.startDiscovery()
+            if scenePhase == .active {
+                syncPlay.startDiscovery()
+            }
             syncPlay.resetConnectionState()
             isEditingName = settings.syncPlayGuestName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         .onDisappear {
             syncPlay.stopDiscovery()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                syncPlay.startDiscovery()
+            } else {
+                syncPlay.stopDiscovery()
+            }
         }
         .sheet(isPresented: $showQRScanner) {
             SyncPlayQRScannerSheet { code, scannedServer in

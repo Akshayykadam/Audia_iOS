@@ -53,6 +53,7 @@ final class NowPlaying {
             if isPlaying != oldValue {
                 MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
                 WidgetBridge.shared.syncPlayback(from: self)
+                syncTimerState()
             }
         }
     }
@@ -122,6 +123,8 @@ final class NowPlaying {
     }
 
     private var timer: Timer?
+    private var isAppBackgrounded = false
+    private var lastEpisodeSaveAt: Date = .distantPast
     var lastManualSkipTime: Date?
     private var isResolvingNext = false
     /// Timestamps of the last mid-play failure per videoId, to bound retries.
@@ -171,8 +174,7 @@ final class NowPlaying {
         }
         queueIndex = max(0, queueIndex)
         if songs.indices.contains(queueIndex) {
-            update(with: songs[queueIndex], preloadNext: false)
-            isPlaying = false
+            update(with: songs[queueIndex], preloadNext: false, isPlaying: false)
             stopTimer()
         }
     }
@@ -375,13 +377,13 @@ final class NowPlaying {
         }
     }
 
-    func update(title: String, artist: String?, videoId: String, album: String? = nil, artists: [YTArtist] = [], thumbnailUrl: String? = nil, duration: TimeInterval? = nil, preloadNext: Bool = true) {
+    func update(title: String, artist: String?, videoId: String, album: String? = nil, artists: [YTArtist] = [], thumbnailUrl: String? = nil, duration: TimeInterval? = nil, preloadNext: Bool = true, isPlaying: Bool = true) {
         var cleanedArtist = cleanArtistDisplay(artist ?? "")
         let (cleanedTitle, extractedArtist) = cleanTitleAndExtractArtist(title, fallbackArtist: cleanedArtist)
         if cleanedArtist.isEmpty, let extractedArtist, !extractedArtist.isEmpty {
             cleanedArtist = cleanArtistDisplay(extractedArtist)
         }
-        self.isPlaying = true
+        self.isPlaying = isPlaying
         self.title = cleanedTitle
         self.artists = artists
         self.artist = cleanedArtist
@@ -396,7 +398,7 @@ final class NowPlaying {
         self.hasVideo = false
         self.isVideoMode = false
         self.isVideoReady = false
-        startTimer()
+        syncTimerState()
         loadThumbnail(videoId: videoId, thumbnailUrl: thumbnailUrl)
         if resolvedSquareAlbumArtVideoId != videoId,
            let thumb = thumbnailUrl ?? queueSongs.first(where: { $0.videoId == videoId })?.thumbnailUrl,
@@ -416,7 +418,7 @@ final class NowPlaying {
     }
 
     /// Convenience pushing a `SongItem`'s metadata into the player state.
-    func update(with song: SongItem, preloadNext: Bool = true) {
+    func update(with song: SongItem, preloadNext: Bool = true, isPlaying: Bool = true) {
         update(
             title: song.title,
             artist: song.artists.map(\.name).joined(separator: ", "),
@@ -425,7 +427,8 @@ final class NowPlaying {
             artists: song.artists,
             thumbnailUrl: song.thumbnailUrl,
             duration: Double(song.duration),
-            preloadNext: preloadNext
+            preloadNext: preloadNext,
+            isPlaying: isPlaying
         )
     }
 
@@ -504,7 +507,9 @@ final class NowPlaying {
             // End of queue, pause but keep the last song shown in the player.
             isPlaying = false
             stopTimer()
+            PlayerController.shared.desiredPlaying = false
             PlayerController.shared.updateNowPlayingProgress()
+            PlayerController.shared.deactivateAudioSessionIfIdle()
             Task { await PlaybackStateService.shared.stopTracking() }
         }
     }
@@ -814,6 +819,27 @@ final class NowPlaying {
         }
     }
 
+    func setAppBackgrounded(_ backgrounded: Bool) {
+        isAppBackgrounded = backgrounded
+        if backgrounded {
+            saveEpisodePositionIfNeeded(force: true)
+        } else if isPlaying {
+            currentTime = PlayerController.shared.currentTime
+            duration = PlayerController.shared.duration
+        }
+        syncTimerState()
+    }
+
+    private func syncTimerState() {
+        if isPlaying && !isAppBackgrounded {
+            if timer == nil {
+                startTimer()
+            }
+        } else {
+            stopTimer()
+        }
+    }
+
     private func startTimer() {
         stopTimer()
         // Add to `.common` so progress keeps updating while the user scrolls
@@ -829,15 +855,31 @@ final class NowPlaying {
 
     @MainActor
     private func timerTick() {
-        currentTime = PlayerController.shared.currentTime
-        duration = PlayerController.shared.duration
-        if let videoId, duration >= 600 || musicVideoType == "MUSIC_VIDEO_TYPE_PODCAST_EPISODE" {
-            let vid = videoId
-            let pos = currentTime
-            let dur = duration
-            Task {
-                await EpisodePlaybackStore.shared.savePosition(videoId: vid, position: pos, duration: dur)
-            }
+        guard isPlaying && !isAppBackgrounded else {
+            stopTimer()
+            return
+        }
+        let nextTime = PlayerController.shared.currentTime
+        if abs(currentTime - nextTime) > 0.05 {
+            currentTime = nextTime
+        }
+        let nextDur = PlayerController.shared.duration
+        if abs(duration - nextDur) > 0.05 {
+            duration = nextDur
+        }
+        saveEpisodePositionIfNeeded(force: false)
+    }
+
+    private func saveEpisodePositionIfNeeded(force: Bool) {
+        guard let videoId, duration >= 600 || musicVideoType == "MUSIC_VIDEO_TYPE_PODCAST_EPISODE" else { return }
+        let now = Date()
+        guard force || now.timeIntervalSince(lastEpisodeSaveAt) >= 5.0 else { return }
+        lastEpisodeSaveAt = now
+        let vid = videoId
+        let pos = currentTime
+        let dur = duration
+        Task {
+            await EpisodePlaybackStore.shared.savePosition(videoId: vid, position: pos, duration: dur)
         }
     }
 

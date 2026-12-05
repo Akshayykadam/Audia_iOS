@@ -60,6 +60,8 @@ final class PlayerController {
     private var videoAttachTaskId: String?
     private let audioEngine = NativeAudioEngine()
     nonisolated(unsafe) private var useNativeAudio = true
+    private var mpvStartRequested = false
+    private var idleAudioDeactivationTask: Task<Void, Never>?
 
     var videoLayer: CAMetalLayer = {
         let layer = CAMetalLayer()
@@ -136,12 +138,11 @@ final class PlayerController {
     enum State: Equatable { case stopped, playing, paused }
 
     private init() {
-        assertAudioSession()
         setupRemoteCommands()
         observeInterruptions()
         observeAudioSessionReset()
+        observeAppLifecycle()
         configureNativeAudioCallbacks()
-        startMpv()
     }
 
     private func configureNativeAudioCallbacks() {
@@ -181,6 +182,7 @@ final class PlayerController {
                 if stoppedVideoId != nil {
                     Task { await PlaybackStateService.shared.stopTracking() }
                 }
+                self.desiredPlaying = false
                 self.currentVideoId = nil
                 self.playState.send(.stopped)
                 NowPlaying.shared.stopped(videoId: stoppedVideoId, isEof: false)
@@ -317,6 +319,7 @@ extension PlayerController {
         }
 
         audioEngine.stop()
+        ensureMpvStarted()
         let isReady = withMpv { _ in true } ?? false
         guard isReady else {
             Log.player.info("mpv not ready yet, parking URL for deferred load")
@@ -394,7 +397,12 @@ extension PlayerController {
         }
         playState.send(paused ? .paused : .playing)
         NowPlaying.shared.isPlaying = !paused
-        if !paused { assertAudioSession() }
+        if !paused {
+            assertAudioSession()
+        } else if UIApplication.shared.applicationState != .active {
+            scheduleIdleAudioDeactivation()
+        }
+        Task { await PlaybackStateService.shared.setPaused(paused) }
         updateNowPlayingProgress()
         WidgetBridge.shared.syncPlayback(from: NowPlaying.shared)
     }
@@ -413,6 +421,7 @@ extension PlayerController {
         }
         playState.send(.paused)
         NowPlaying.shared.isPlaying = false
+        Task { await PlaybackStateService.shared.setPaused(true) }
         updateNowPlayingProgress()
         WidgetBridge.shared.syncPlayback(from: NowPlaying.shared)
     }
@@ -532,6 +541,21 @@ extension PlayerController {
 // MARK: - mpv lifecycle & event loop
 
 extension PlayerController {
+    fileprivate func ensureMpvStarted() {
+        guard !mpvStartRequested else { return }
+        mpvStartRequested = true
+        startMpv()
+    }
+
+    fileprivate func ensureMpvReady() async -> Bool {
+        ensureMpvStarted()
+        for _ in 0..<60 {
+            if (withMpv { _ in true } ?? false) { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return withMpv { _ in true } ?? false
+    }
+
     fileprivate func startMpv() {
         mpvAccessQueue.async { [weak self] in
             guard let self else { return }
@@ -640,7 +664,7 @@ extension PlayerController {
 
     nonisolated fileprivate func eventLoop(_ mpv: OpaquePointer) {
         while isRunning {
-            guard let event = mpv_wait_event(mpv, 0.2) else { continue }
+            guard let event = mpv_wait_event(mpv, -1) else { continue }
             switch event.pointee.event_id {
             case MPV_EVENT_NONE:
                 break
@@ -881,6 +905,9 @@ extension PlayerController {
                 guard NowPlaying.shared.videoId == videoId else { return }
                 audioEngine.stop()
                 useNativeAudio = false
+                guard await ensureMpvReady() else {
+                    throw StreamError.noSuitableFormat
+                }
                 setVideoTrack()
                 Log.player.debug("TRANSITION entering video mode videoId=\(videoId) url=\(url.prefix(80))")
                 muxedVideoId = videoId
@@ -1146,6 +1173,8 @@ extension PlayerController {
 
 extension PlayerController {
     func assertAudioSession() {
+        idleAudioDeactivationTask?.cancel()
+        idleAudioDeactivationTask = nil
         let session = AVAudioSession.sharedInstance()
         do {
             if session.preferredSampleRate != 48_000 {
@@ -1172,6 +1201,25 @@ extension PlayerController {
             try session.setActive(true)
         } catch {
             Log.player.error("Failed to assert audio session: \(error)")
+        }
+    }
+
+    func deactivateAudioSessionIfIdle() {
+        guard !desiredPlaying,
+              playState.value != .playing,
+              !PodcastPlayerController.shared.isPlaying else { return }
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private func scheduleIdleAudioDeactivation(delaySeconds: Double = 30) {
+        idleAudioDeactivationTask?.cancel()
+        guard !desiredPlaying,
+              playState.value != .playing,
+              !PodcastPlayerController.shared.isPlaying else { return }
+        idleAudioDeactivationTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delaySeconds))
+            guard let self, !Task.isCancelled else { return }
+            self.deactivateAudioSessionIfIdle()
         }
     }
 
@@ -1275,7 +1323,9 @@ extension PlayerController {
 
 extension PlayerController {
     func setNowPlayingMetadata() {
-        assertAudioSession()
+        if desiredPlaying || playState.value == .playing || NowPlaying.shared.isPlaying {
+            assertAudioSession()
+        }
         let np = NowPlaying.shared
         nowPlayingInfo.removeAll()
 
@@ -1397,7 +1447,7 @@ extension PlayerController {
             UIWindow.appearance().tintColor = .label
             UIView.appearance().tintColor = .label
             #endif
-            PlayerController.shared.assertAudioSession()
+            _ = PlayerController.shared
             PlayerController.shared.setupRemoteCommands()
             Log.player.info("REMOTE_COMMANDS registerRemoteControlSupport completed")
         }
@@ -1502,29 +1552,35 @@ extension PlayerController {
             return .success
         }
         remoteCommandTargets.append(seekToken)
+    }
 
+    private func observeAppLifecycle() {
         NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            guard let self else { return }
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                NowPlaying.shared.setAppBackgrounded(true)
+                guard self.desiredPlaying || self.playState.value == .playing else {
+                    self.scheduleIdleAudioDeactivation()
+                    return
+                }
                 // Keep the audio session alive while the screen is locked so
                 // auto-advance can keep playing without user interaction.
-                if self.desiredPlaying {
-                    self.assertAudioSession()
-                }
+                self.assertAudioSession()
                 self.setNowPlayingMetadata()
                 self.updateNowPlayingProgress()
-            }
-            for delaySeconds in [0.6, 3] as [Double] {
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
-                    guard let self, UIApplication.shared.applicationState != .active else { return }
-                    self.setNowPlayingMetadata()
-                    self.updateNowPlayingProgress()
+                for delaySeconds in [0.6, 3] as [Double] {
+                    Task { @MainActor [weak self] in
+                        try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
+                        guard let self,
+                              UIApplication.shared.applicationState != .active,
+                              self.desiredPlaying || self.playState.value == .playing else { return }
+                        self.setNowPlayingMetadata()
+                        self.updateNowPlayingProgress()
+                    }
                 }
             }
         }
@@ -1536,8 +1592,13 @@ extension PlayerController {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.assertAudioSession()
-                self.updateNowPlayingProgress()
+                NowPlaying.shared.setAppBackgrounded(false)
+                self.idleAudioDeactivationTask?.cancel()
+                self.idleAudioDeactivationTask = nil
+                if self.desiredPlaying || self.playState.value == .playing {
+                    self.assertAudioSession()
+                    self.updateNowPlayingProgress()
+                }
             }
         }
     }

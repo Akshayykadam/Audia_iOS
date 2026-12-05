@@ -13,6 +13,7 @@ struct MarqueeText: View {
     var textColor: Color = AudiaTheme.textPrimary
 
     // MARK: - State
+    @Environment(\.scenePhase) private var scenePhase
     @State private var offset: CGFloat = 0
     @State private var isAnimating = false
     @State private var animationTask: Task<Void, Never>?
@@ -81,6 +82,13 @@ struct MarqueeText: View {
             guard oldText != newText else { return }
             restart()
         }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                ensureTask()
+            } else {
+                stop()
+            }
+        }
     }
 
     // MARK: - Fade mask
@@ -104,10 +112,8 @@ struct MarqueeText: View {
 
     // MARK: - Animation task
     private func ensureTask() {
-        // Never spin the infinite loop for non-overflowing text — this was
-        // the "always-animating" churn: a task per MarqueeText that slept
-        // 2s then re-checked forever even when nothing would scroll.
-        guard shouldScroll, animationTask == nil else { return }
+        // Never spin the infinite loop for non-overflowing text or when backgrounded.
+        guard scenePhase == .active, shouldScroll, animationTask == nil else { return }
         startTask()
     }
 
