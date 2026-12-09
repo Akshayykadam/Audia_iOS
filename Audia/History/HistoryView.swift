@@ -7,8 +7,8 @@ import SwiftUI
 
 struct HistoryScreenView: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(SettingsStore.self) private var settings
-    @State private var viewModel = HistoryView()
+    @EnvironmentObject private var settings: SettingsStore
+    @StateObject private var viewModel = HistoryView()
     @State private var isSelecting = false
     @State private var selectedEvents: Set<Event> = []
 
@@ -157,7 +157,7 @@ struct HistoryScreenView: View {
     private var localHistoryContent: some View {
         Group {
             if displayableSections.isEmpty {
-                ContentUnavailableView(
+                AudiaUnavailableView(
                     "No History",
                     systemImage: "clock.arrow.circlepath",
                     description: Text("Songs you play will appear here.")
@@ -190,7 +190,7 @@ struct HistoryScreenView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .contentMargins(.top, 56, for: .scrollContent)
+        .audiaScrollContentTopMargin(56)
         .appListBottomClearance()
         .miniPlayerTracksScroll()
     }

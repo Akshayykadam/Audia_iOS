@@ -6,17 +6,16 @@
 //  have 16:9 YouTube video thumbnails (e.g. OMV/UGC music videos or ytimg URLs).
 //
 
+import Combine
 import Foundation
-import Observation
 import SwiftyTube
 import UIKit
 
 @MainActor
-@Observable
-final class AlbumArtworkStore {
+final class AlbumArtworkStore: ObservableObject {
     static let shared = AlbumArtworkStore()
 
-    private(set) var urlsByVideoId: [String: String]
+    @Published private(set) var urlsByVideoId: [String: String]
     private var metadataByVideoId: [String: (title: String, artist: String)] = [:]
     private var skippedVideoIds: Set<String> = []
     private var inFlightVideoIds: Set<String> = []

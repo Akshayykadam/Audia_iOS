@@ -7,7 +7,7 @@ import SwiftUI
 import GRDB
 
 struct LibraryView: View {
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     @State private var artists: [ArtistEntity] = []
     @State private var playlists: [PlaylistEntity] = []
     @State private var albums: [AlbumEntity] = []
@@ -18,7 +18,7 @@ struct LibraryView: View {
     @State private var showCreateDialog = false
     @State private var playlistToDelete: PlaylistEntity?
     @State private var playlistSongCounts: [String: Int] = [:]
-    @State private var nowPlaying = NowPlaying.shared
+    @ObservedObject private var nowPlaying = NowPlaying.shared
 
     @ObservedObject private var router = AppRouter.shared
     @ObservedObject private var downloadManager = DownloadManager.shared
@@ -100,7 +100,7 @@ struct LibraryView: View {
                 await SyncBridge.checkAndSyncIfStale()
                 await loadContent()
             }
-            .onChange(of: likeStore.liked) { _, _ in
+            .onChange(of: likeStore.liked) { _ in
                 Task {
                     likedSongCount = (try? await DatabaseService.shared.fetchAllLikedSongCount()) ?? 0
                 }
@@ -788,7 +788,7 @@ enum PlaylistDialogTab: String, CaseIterable {
 }
 
 struct CreatePlaylistDialog: View {
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     @Binding var isPresented: Bool
     var prefilledLink: String? = nil
     var initialTab: PlaylistDialogTab = .create
@@ -969,7 +969,7 @@ struct CreatePlaylistDialog: View {
                     .focused($isLinkFocused)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
-                    .onChange(of: linkText) { _, newText in
+                    .onChange(of: linkText) { newText in
                         handleLinkChange(newText)
                     }
 

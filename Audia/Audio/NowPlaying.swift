@@ -3,10 +3,9 @@
 //  Audia
 //
 
-import AVFoundation
+import Combine
 import Foundation
 import MediaPlayer
-import Observation
 import Nuke
 import SwiftUI
 
@@ -38,17 +37,16 @@ enum PlaybackMode: String, Codable, CaseIterable {
     }
 }
 
-@Observable
 @MainActor
-final class NowPlaying {
+final class NowPlaying: ObservableObject {
     static let shared = NowPlaying()
 
-    var title = ""
-    var artist = ""
-    var albumTitle = ""
-    var videoId: String?
-    var artists: [YTArtist] = []
-    var isPlaying = false {
+    @Published var title = ""
+    @Published var artist = ""
+    @Published var albumTitle = ""
+    @Published var videoId: String?
+    @Published var artists: [YTArtist] = []
+    @Published var isPlaying = false {
         didSet {
             if isPlaying != oldValue {
                 MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
@@ -57,25 +55,25 @@ final class NowPlaying {
             }
         }
     }
-    var currentTime: TimeInterval = 0
-    var duration: TimeInterval = 0
+    @Published var currentTime: TimeInterval = 0
+    @Published var duration: TimeInterval = 0
     var progress: Float {
         duration > 0 ? Float(currentTime / duration) : 0
     }
-    var thumbnailImage: Image?
-    var thumbnailUIImage: UIImage?
-    var thumbnailVersion = 0
-    var dominantColors: [Color] = [Color.black, Color.black]
+    @Published var thumbnailImage: Image?
+    @Published var thumbnailUIImage: UIImage?
+    @Published var thumbnailVersion = 0
+    @Published var dominantColors: [Color] = [Color.black, Color.black]
 
     var accentColor: Color? {
         guard videoId != nil, let primary = dominantColors.first else { return nil }
         return primary
     }
 
-    var queueSongs: [SongItem] = []
-    var queueIndex = 0
+    @Published var queueSongs: [SongItem] = []
+    @Published var queueIndex = 0
 
-    var playbackMode: PlaybackMode = .off
+    @Published var playbackMode: PlaybackMode = .off
 
     var isShuffleOn: Bool {
         get { playbackMode == .shuffle }
@@ -103,10 +101,10 @@ final class NowPlaying {
         }
     }
 
-    var hasVideo: Bool = false
-    var isVideoMode: Bool = false
-    var isVideoReady: Bool = false
-    var musicVideoType: String?
+    @Published var hasVideo: Bool = false
+    @Published var isVideoMode: Bool = false
+    @Published var isVideoReady: Bool = false
+    @Published var musicVideoType: String?
 
     private var originalQueue: [SongItem]?
 

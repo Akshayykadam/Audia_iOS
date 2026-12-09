@@ -7,16 +7,16 @@ import Combine
 import SwiftUI
 
 struct ContentView: View {
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var router = AppRouter.shared
-    @State private var nowPlaying = NowPlaying.shared
-    @State private var podcastPlayer = PodcastPlayerController.shared
-    @State private var syncPlay = SyncPlayManager.shared
+    @ObservedObject private var nowPlaying = NowPlaying.shared
+    @ObservedObject private var podcastPlayer = PodcastPlayerController.shared
+    @ObservedObject private var syncPlay = SyncPlayManager.shared
     @State private var selectedTab = 0
     @State private var visitedTabs: Set<Int> = [0]
     @State private var isExpanded = false
-    @State private var scrollState = MiniPlayerScrollState()
+    @StateObject private var scrollState = MiniPlayerScrollState()
 
     private var shouldShowPodcastMiniPlayer: Bool {
         guard podcastPlayer.currentEpisode != nil else { return false }
@@ -134,18 +134,16 @@ struct ContentView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .environment(scrollState)
+        .environmentObject(scrollState)
         .onAppear { AppRouter.shared.selectedTabIndex = selectedTab }
-        .onChange(of: selectedTab) { oldValue, newValue in
+        .onChange(of: selectedTab) { newValue in
             visitedTabs.insert(newValue)
-            if oldValue != newValue {
-                Haptics.selection()
-            }
+            Haptics.selection()
             if router.selectedTabIndex != newValue {
                 router.selectedTabIndex = newValue
             }
         }
-        .onChange(of: router.selectedTabIndex) { _, newIndex in
+        .onChange(of: router.selectedTabIndex) { newIndex in
             if selectedTab != newIndex {
                 selectedTab = newIndex
             }
@@ -221,7 +219,7 @@ struct ContentView: View {
 /// iOS 26 Liquid Glass floating tab bar with interactive sliding glass pill and detached Search circle button.
 struct AudiaSolidTabBar: View {
     @Binding var selectedTab: Int
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     @Environment(\.colorScheme) private var colorScheme
     @State private var dragLocationX: CGFloat?
     @State private var hoveredPillSlot: Int?

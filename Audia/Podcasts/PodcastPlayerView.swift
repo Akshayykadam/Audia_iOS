@@ -12,8 +12,8 @@ struct PodcastMiniPlayerBar: View {
     let onExpand: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(SettingsStore.self) private var settings
-    @State private var player = PodcastPlayerController.shared
+    @EnvironmentObject private var settings: SettingsStore
+    @ObservedObject private var player = PodcastPlayerController.shared
 
     private var effectiveAccent: Color {
         settings.accentName == AccentPreset.all.first?.name ? AudiaTheme.primary : settings.accentColor
@@ -96,7 +96,7 @@ struct PodcastMiniPlayerBar: View {
                                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                                     .font(.system(size: 18, weight: .semibold))
                                     .foregroundStyle(titleColor)
-                                    .contentTransition(.symbolEffect(.replace))
+                                    .audiaSymbolReplaceTransition()
                             }
                         }
                         .frame(width: 38, height: 38)
@@ -137,9 +137,9 @@ struct PodcastFullPlayerView: View {
     var onOpenShow: ((String) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     @ObservedObject private var downloadManager = DownloadManager.shared
-    @State private var player = PodcastPlayerController.shared
+    @ObservedObject private var player = PodcastPlayerController.shared
 
     @State private var collapseOffset: CGFloat = 0
     @State private var showNotes = false
@@ -613,7 +613,7 @@ struct PodcastFullPlayerView: View {
                         Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 38, weight: .bold))
                             .foregroundStyle(AudiaTheme.textPrimary)
-                            .contentTransition(.symbolEffect(.replace))
+                            .audiaSymbolReplaceTransition()
                     }
                 }
                 .frame(width: 64, height: 64)
@@ -840,7 +840,7 @@ struct PodcastFullPlayerView: View {
 private struct PodcastProgressSlider: View {
     let horizontalPadding: CGFloat
     let accentColor: Color
-    @State private var player = PodcastPlayerController.shared
+    @ObservedObject private var player = PodcastPlayerController.shared
     @State private var editingProgress: Float = 0
     @State private var isEditingSlider = false
 

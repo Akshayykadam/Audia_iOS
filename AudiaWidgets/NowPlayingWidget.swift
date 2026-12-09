@@ -79,7 +79,7 @@ struct NowPlayingWidgetView: View {
             }
         }
         .widgetURL(URL(string: "audia://player"))
-        .containerBackground(for: .widget) {
+        .audiaWidgetBackground {
             AudiaWidgetTheme.backgroundColor(for: colorScheme)
         }
     }
@@ -100,7 +100,7 @@ private struct NowPlayingSmallView: View {
                     if let artwork = entry.artwork {
                         Image(uiImage: artwork)
                             .resizable()
-                            .widgetAccentedRenderingMode(.fullColor)
+                            .audiaFullColorWidgetArtwork()
                             .aspectRatio(contentMode: .fill)
                     } else {
                         AudiaWidgetTheme.placeholderGradient(for: colorScheme)
@@ -136,7 +136,7 @@ private struct NowPlayingSmallView: View {
                         let scrimBase = AudiaWidgetTheme.backgroundColor(for: colorScheme)
                         Image(uiImage: artwork)
                             .resizable()
-                            .widgetAccentedRenderingMode(.fullColor)
+                            .audiaFullColorWidgetArtwork()
                             .aspectRatio(contentMode: .fill)
                             .frame(width: geo.size.width, height: geo.size.height)
                             .clipped()
@@ -200,7 +200,7 @@ private struct NowPlayingMediumView: View {
                 if let artwork = entry.artwork {
                     Image(uiImage: artwork)
                         .resizable()
-                        .widgetAccentedRenderingMode(.fullColor)
+                        .audiaFullColorWidgetArtwork()
                         .aspectRatio(contentMode: .fill)
                 } else {
                     AudiaWidgetTheme.placeholderGradient(for: colorScheme)
@@ -388,26 +388,41 @@ private struct NowPlayingRectangularView: View {
 
 // MARK: - Widget Configuration
 
+private func makeNowPlayingWidgetConfiguration(kind: String) -> some WidgetConfiguration {
+    StaticConfiguration(kind: kind, provider: NowPlayingTimelineProvider()) { entry in
+        NowPlayingWidgetView(entry: entry)
+    }
+    .configurationDisplayName("Now Playing")
+    .description("View and interactively control what is currently playing.")
+    .supportedFamilies([
+        .systemSmall,
+        .systemMedium,
+        .accessoryInline,
+        .accessoryCircular,
+        .accessoryRectangular
+    ])
+}
+
+@available(iOS 17.0, *)
 public struct AudiaNowPlayingWidget: Widget {
     public static let kind = "AudiaNowPlayingWidget"
 
     public init() {}
 
     public var body: some WidgetConfiguration {
-        StaticConfiguration(kind: Self.kind, provider: NowPlayingTimelineProvider()) { entry in
-            NowPlayingWidgetView(entry: entry)
-        }
-        .configurationDisplayName("Now Playing")
-        .description("View and interactively control what is currently playing.")
-        .containerBackgroundRemovable(false)
-        .contentMarginsDisabled()
-        .supportedFamilies([
-            .systemSmall,
-            .systemMedium,
-            .accessoryInline,
-            .accessoryCircular,
-            .accessoryRectangular
-        ])
+        makeNowPlayingWidgetConfiguration(kind: Self.kind)
+            .containerBackgroundRemovable(false)
+            .contentMarginsDisabled()
+    }
+}
+
+public struct AudiaNowPlayingWidgetLegacy: Widget {
+    public static let kind = "AudiaNowPlayingWidget"
+
+    public init() {}
+
+    public var body: some WidgetConfiguration {
+        makeNowPlayingWidgetConfiguration(kind: Self.kind)
     }
 }
 

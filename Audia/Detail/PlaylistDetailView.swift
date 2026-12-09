@@ -3,6 +3,7 @@
 //  Audia
 //
 
+import Combine
 import SwiftUI
 import PhotosUI
 import GRDB
@@ -10,16 +11,15 @@ import GRDB
 // MARK: - View Model
 
 @MainActor
-@Observable
-final class PlaylistDetailViewModel {
+final class PlaylistDetailViewModel: ObservableObject {
     let playlistId: String
-    var playlist: PlaylistDetailInfo?
-    var isLoading = true
-    var error: Error?
+    @Published var playlist: PlaylistDetailInfo?
+    @Published var isLoading = true
+    @Published var error: Error?
 
     let autoRoute: AutoPlaylistRoute?
-    var autoSongSort: LibrarySongSort = .recentlyAdded
-    var autoTopPeriod: TopPeriod = .allTime
+    @Published var autoSongSort: LibrarySongSort = .recentlyAdded
+    @Published var autoTopPeriod: TopPeriod = .allTime
 
     init(playlistId: String) {
         self.playlistId = playlistId
@@ -392,7 +392,7 @@ extension PlaylistDetailViewModel {
 
 struct PlaylistDetailView: View {
     let playlistId: String
-    @State private var viewModel: PlaylistDetailViewModel
+    @StateObject private var viewModel: PlaylistDetailViewModel
     @State private var playlistEntity: PlaylistEntity?
     @State private var showAddSongs = false
     @State private var showRenameAlert = false
@@ -413,12 +413,12 @@ struct PlaylistDetailView: View {
 
     init(playlistId: String) {
         self.playlistId = playlistId
-        _viewModel = State(initialValue: PlaylistDetailViewModel(playlistId: playlistId))
+        _viewModel = StateObject(wrappedValue: PlaylistDetailViewModel(playlistId: playlistId))
     }
 
     init(autoPlaylistRoute: AutoPlaylistRoute) {
         self.playlistId = ""
-        _viewModel = State(initialValue: PlaylistDetailViewModel(autoPlaylistRoute: autoPlaylistRoute))
+        _viewModel = StateObject(wrappedValue: PlaylistDetailViewModel(autoPlaylistRoute: autoPlaylistRoute))
     }
 
     var isEditable: Bool {
@@ -444,18 +444,11 @@ struct PlaylistDetailView: View {
             }
             .scrollDisabled(viewModel.isLoading || viewModel.error != nil || viewModel.playlist == nil)
             .miniPlayerTracksScroll()
-            .onScrollGeometryChange(
-                for: CGFloat.self,
-                of: {
-                    let raw = min(max(($0.contentOffset.y - Self.barFadeStart) / Self.barFadeDistance, 0), 1)
-                    return (raw * 40).rounded() / 40
-                },
-                action: { _, newProgress in
-                    if barProgress != newProgress {
-                        barProgress = newProgress
-                    }
+            .audiaOnScrollFadeProgress(start: Self.barFadeStart, distance: Self.barFadeDistance, steps: 40) { newProgress in
+                if barProgress != newProgress {
+                    barProgress = newProgress
                 }
-            )
+            }
             .ignoresSafeArea(edges: .top)
             .toolbar(.hidden, for: .navigationBar)
 
@@ -467,7 +460,7 @@ struct PlaylistDetailView: View {
             }
         }
         .photosPicker(isPresented: $showCoverPicker, selection: $selectedCoverItem, matching: .images)
-        .onChange(of: selectedCoverItem) { _, newItem in
+        .onChange(of: selectedCoverItem) { newItem in
             guard let newItem else { return }
             selectedCoverItem = nil
             Task { await applyCustomCover(from: newItem) }
@@ -493,7 +486,7 @@ struct PlaylistDetailView: View {
                 Task { await viewModel.load(silent: true) }
             }
         }
-        .onChange(of: likeStore.liked) { _, _ in
+        .onChange(of: likeStore.liked) { _ in
             if viewModel.autoRoute == .likedSongs {
                 Task { await viewModel.load(silent: true) }
             }
@@ -939,7 +932,7 @@ struct PlaylistDetailView: View {
             }
             .pickerStyle(.menu)
             .fixedSize()
-            .onChange(of: viewModel.autoSongSort) {
+            .onChange(of: viewModel.autoSongSort) { _ in
                 Task { await viewModel.load() }
             }
         case .topSongs:
@@ -953,7 +946,7 @@ struct PlaylistDetailView: View {
             }
             .pickerStyle(.menu)
             .fixedSize()
-            .onChange(of: viewModel.autoTopPeriod) {
+            .onChange(of: viewModel.autoTopPeriod) { _ in
                 Task { await viewModel.load() }
             }
         case nil:
@@ -1086,7 +1079,7 @@ struct AddSongToPlaylistView: View {
                     ProgressView(LocalizedStringKey("Loading songs..."))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if songs.isEmpty {
-                    ContentUnavailableView(
+                    AudiaUnavailableView(
                         "No songs found",
                         systemImage: "music.note",
                         description: Text("Songs you like will appear here")

@@ -59,7 +59,7 @@ struct MarqueeText: View {
             .onDisappear {
                 stop()
             }
-            .onChange(of: width) { _, newWidth in
+            .onChange(of: width) { newWidth in
                 let wasScrolling = shouldScroll
                 containerWidth = newWidth
                 if wasScrolling != shouldScroll {
@@ -78,11 +78,10 @@ struct MarqueeText: View {
         }
         .frame(height: frameHeight)
         .accessibilityLabel(text)
-        .onChange(of: text) { oldText, newText in
-            guard oldText != newText else { return }
+        .onChange(of: text) { _ in
             restart()
         }
-        .onChange(of: scenePhase) { _, newPhase in
+        .onChange(of: scenePhase) { newPhase in
             if newPhase == .active {
                 ensureTask()
             } else {

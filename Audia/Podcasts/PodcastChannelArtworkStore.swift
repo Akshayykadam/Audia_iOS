@@ -3,23 +3,22 @@
 //  Audia
 //
 
+import Combine
 import Foundation
-import Observation
 import SwiftUI
 
 /// Stores and lazily resolves square podcast/channel thumbnails keyed by show browseId (`MPSP...`)
 /// and normalized show title. Episode cards and the podcast player always use this store instead
 /// of 16:9 episode video thumbnails.
 @MainActor
-@Observable
-final class PodcastChannelArtworkStore {
+final class PodcastChannelArtworkStore: ObservableObject {
     static let shared = PodcastChannelArtworkStore()
 
     private static let byIdKey = "podcasts.channelArtworkById.v1"
     private static let byTitleKey = "podcasts.channelArtworkByTitle.v1"
 
-    private var byBrowseId: [String: String]
-    private var byTitle: [String: String]
+    @Published private var byBrowseId: [String: String]
+    @Published private var byTitle: [String: String]
     private var inflightBrowseIds: Set<String> = []
     private var failedBrowseIds: Set<String> = []
     private var persistTask: Task<Void, Never>?

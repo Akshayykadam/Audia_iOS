@@ -196,9 +196,9 @@ struct SongRowView: View {
     var onNavigate: ((DetailRoute) -> Void)?
     var onRemoveFromPlaylist: (() -> Void)? = nil
 
-    @State private var durations = DurationResolver()
+    @StateObject private var durations = DurationResolver()
     @State private var showPlaylistPicker = false
-    private let artworkStore = AlbumArtworkStore.shared
+    @ObservedObject private var artworkStore = AlbumArtworkStore.shared
 
     var body: some View {
         HStack(spacing: 14) {

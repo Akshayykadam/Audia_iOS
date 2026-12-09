@@ -3,8 +3,8 @@
 //  Audia
 //
 
+import Combine
 import Foundation
-import Observation
 
 enum SyncEvent: Sendable {
     case playbackCommandReceived(command: String, positionMs: Int64?, scheduledAtMs: Int64?, executedBy: String)
@@ -12,14 +12,13 @@ enum SyncEvent: Sendable {
     case errorOccurred(code: String, message: String)
 }
 
-@Observable
 @MainActor
-final class SyncPlayRepository {
+final class SyncPlayRepository: ObservableObject {
     let timeSyncEngine: TimeSyncEngine
     private let client: SyncPlayWebSocketClient
 
-    private(set) var currentSession: SyncRoomSnapshot?
-    private(set) var myParticipantId: String?
+    @Published private(set) var currentSession: SyncRoomSnapshot?
+    @Published private(set) var myParticipantId: String?
     var connectionState: SyncConnectionState { client.connectionState }
 
     var onEvent: ((SyncEvent) -> Void)?
@@ -30,6 +29,7 @@ final class SyncPlayRepository {
     private var sessionToken: String?
     private var wasHostSession = false
     private var userInitiatedEnd = false
+    private var cancellables = Set<AnyCancellable>()
 
     init(
         timeSyncEngine: TimeSyncEngine? = nil,
@@ -39,6 +39,13 @@ final class SyncPlayRepository {
         let resolvedClient = client ?? SyncPlayWebSocketClient()
         self.timeSyncEngine = resolvedEngine
         self.client = resolvedClient
+
+        resolvedEngine.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        resolvedClient.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
 
         resolvedClient.onMessage = { [weak self] msg in
             self?.handleServerMessage(msg)

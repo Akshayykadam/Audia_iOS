@@ -10,11 +10,11 @@ struct YouTubeGridItemView: View {
     var onTap: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var durations = DurationResolver()
+    @StateObject private var durations = DurationResolver()
     private let artworkSize: CGFloat = 166
-    private let np = NowPlaying.shared
+    @ObservedObject private var np = NowPlaying.shared
 
-    private let artworkStore = AlbumArtworkStore.shared
+    @ObservedObject private var artworkStore = AlbumArtworkStore.shared
 
     private var effectiveThumbnailUrl: String? {
         if case .song(let s) = item {
@@ -111,7 +111,7 @@ struct YouTubeGridItemView: View {
 }
 
 struct YouTubeListItemView: View {
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     var item: YTItem
     var onTap: () -> Void
     var onNavigate: ((DetailRoute) -> Void)?

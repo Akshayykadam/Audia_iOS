@@ -6,8 +6,8 @@
 import SwiftUI
 
 struct SyncPlayPillView: View {
-    @Environment(SettingsStore.self) private var settings
-    private let syncPlay = SyncPlayManager.shared
+    @EnvironmentObject private var settings: SettingsStore
+    @ObservedObject private var syncPlay = SyncPlayManager.shared
 
     var body: some View {
         if let session = syncPlay.session {

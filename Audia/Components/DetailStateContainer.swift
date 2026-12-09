@@ -40,23 +40,23 @@ struct DetailStateContainer<Data, Content: View>: View {
         Group {
             if isLoading {
                 LoadingStateView("Loading \(noun)...")
-                    .containerRelativeFrame(.vertical)
+                    .audiaVerticalContainerRelativeFrame()
             } else if let error = error {
-                ContentUnavailableView(
+                AudiaUnavailableView(
                     LocalizedStringKey("Couldn't load \(noun)"),
                     systemImage: "exclamationmark.circle",
                     description: Text(error.localizedDescription)
                 )
-                .containerRelativeFrame(.vertical)
+                .audiaVerticalContainerRelativeFrame()
             } else if let data = data {
                 content(data)
             } else {
-                ContentUnavailableView(
+                AudiaUnavailableView(
                     LocalizedStringKey("No \(noun) data"),
                     systemImage: emptyIcon,
                     description: Text(LocalizedStringKey("Could not parse \(noun) details"))
                 )
-                .containerRelativeFrame(.vertical)
+                .audiaVerticalContainerRelativeFrame()
             }
         }
     }

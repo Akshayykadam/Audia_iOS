@@ -101,7 +101,7 @@ struct SimilarSongsView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if songs.isEmpty {
-                ContentUnavailableView(
+                AudiaUnavailableView(
                     "No similar tracks",
                     systemImage: "dot.radiowaves.left.and.right",
                     description: Text(LocalizedStringKey("Try again later."))

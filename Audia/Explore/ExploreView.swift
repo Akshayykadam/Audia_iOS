@@ -9,7 +9,7 @@ import SwiftUI
 
 /// Renders mood category sections (song grids, card carousels, mood grids).
 struct ExploreSectionsList: View {
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     var sections: [ExploreSection]
     var pendingRoute: Binding<DetailRoute?>
 
@@ -206,7 +206,7 @@ struct AllMoodsView: View {
                 .padding(.top, 8)
                 .appBottomClearance()
             }
-            .contentMargins(.top, 62, for: .scrollContent)
+            .audiaScrollContentTopMargin(62)
             .scrollIndicators(.automatic)
             .miniPlayerTracksScroll()
             .task {
@@ -249,7 +249,7 @@ struct AllMoodsView: View {
 struct MoodDetailView: View {
     let mood: MoodItem
 
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     @State private var sections: [ExploreSection]?
     @State private var pendingRoute: DetailRoute?
 
@@ -263,7 +263,7 @@ struct MoodDetailView: View {
             Group {
                 if let sections {
                     if sections.isEmpty {
-                        ContentUnavailableView(
+                        AudiaUnavailableView(
                             "Nothing here",
                             systemImage: "square.grid.2x2",
                             description: Text("Nothing found for \(mood.title).")
@@ -282,7 +282,7 @@ struct MoodDetailView: View {
                             }
                             .appBottomClearance()
                         }
-                        .contentMargins(.top, 62, for: .scrollContent)
+                        .audiaScrollContentTopMargin(62)
                         .scrollIndicators(.automatic)
                         .miniPlayerTracksScroll()
                         .task(id: sections.count) {
@@ -302,7 +302,7 @@ struct MoodDetailView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .audiaScreenBackground()
-        .onChange(of: pendingRoute) { _, route in
+        .onChange(of: pendingRoute) { route in
             if let route {
                 AppRouter.shared.open(route)
                 pendingRoute = nil

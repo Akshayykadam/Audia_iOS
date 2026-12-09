@@ -8,7 +8,7 @@ import SwiftUI
 /// Horizontal scrollable row of capsule filter chips.
 /// Replaces the duplicated chip rows in Home, Library and Search.
 struct FilterChipBar<Item, ID: Hashable>: View {
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     @Namespace private var chipNamespace
     let items: [Item]
     let id: KeyPath<Item, ID>
@@ -22,7 +22,7 @@ struct FilterChipBar<Item, ID: Hashable>: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
         }
-        .scrollClipDisabled()
+        .audiaScrollClipDisabled()
     }
 
     @ViewBuilder

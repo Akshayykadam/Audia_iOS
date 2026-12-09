@@ -3,18 +3,18 @@
 //  Audia
 //
 
+import Combine
 import Nuke
 import SwiftUI
 
 // MARK: - View Model
 
 @MainActor
-@Observable
-final class ArtistDetailViewModel {
+final class ArtistDetailViewModel: ObservableObject {
     let browseId: String
-    var artist: ArtistDetailInfo?
-    var isLoading = true
-    var error: Error?
+    @Published var artist: ArtistDetailInfo?
+    @Published var isLoading = true
+    @Published var error: Error?
 
     private let innerTube = InnerTubeClient.audiaShared
 
@@ -264,11 +264,11 @@ extension ArtistDetailViewModel {
 
 struct ArtistDetailView: View {
     let browseId: String
-    @State private var viewModel: ArtistDetailViewModel
+    @StateObject private var viewModel: ArtistDetailViewModel
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings: SettingsStore
 
     @State private var barProgress: CGFloat = 0
     @State private var linkCopied = false
@@ -279,7 +279,7 @@ struct ArtistDetailView: View {
 
     init(browseId: String) {
         self.browseId = browseId
-        _viewModel = State(initialValue: ArtistDetailViewModel(browseId: browseId))
+        _viewModel = StateObject(wrappedValue: ArtistDetailViewModel(browseId: browseId))
     }
 
     var body: some View {
@@ -297,18 +297,11 @@ struct ArtistDetailView: View {
             }
             .scrollDisabled(viewModel.isLoading || viewModel.error != nil || viewModel.artist == nil)
             .miniPlayerTracksScroll()
-            .onScrollGeometryChange(
-                for: CGFloat.self,
-                of: {
-                    let raw = min(max(($0.contentOffset.y - Self.barFadeStart) / Self.barFadeDistance, 0), 1)
-                    return (raw * 40).rounded() / 40
-                },
-                action: { _, newProgress in
-                    if barProgress != newProgress {
-                        barProgress = newProgress
-                    }
+            .audiaOnScrollFadeProgress(start: Self.barFadeStart, distance: Self.barFadeDistance, steps: 40) { newProgress in
+                if barProgress != newProgress {
+                    barProgress = newProgress
                 }
-            )
+            }
             .ignoresSafeArea(edges: .top)
             .toolbar(.hidden, for: .navigationBar)
             .task {

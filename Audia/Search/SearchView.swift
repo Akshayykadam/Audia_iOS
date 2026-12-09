@@ -9,8 +9,8 @@ struct SearchView: View {
     var isPushed: Bool = false
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(SettingsStore.self) private var settings
-    @State private var viewModel = SearchViewModel()
+    @EnvironmentObject private var settings: SettingsStore
+    @StateObject private var viewModel = SearchViewModel()
     @ObservedObject private var router = AppRouter.shared
     @FocusState private var fieldFocused: Bool
 
@@ -33,7 +33,7 @@ struct SearchView: View {
     private var searchBody: some View {
         ZStack(alignment: .top) {
             content
-                .contentMargins(.top, PlaylistLinkParser.parse(viewModel.fieldText) != nil ? 124 : 62, for: .scrollContent)
+                .audiaScrollContentTopMargin(PlaylistLinkParser.parse(viewModel.fieldText) != nil ? 124 : 62)
 
             VStack(spacing: 0) {
                 searchTopBar
@@ -58,7 +58,7 @@ struct SearchView: View {
         }
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: showImportDialog)
         .audiaScreenBackground()
-        .onChange(of: pendingRoute) { _, route in
+        .onChange(of: pendingRoute) { route in
             if let route {
                 if isPushed {
                     router.open(route)
@@ -77,7 +77,7 @@ struct SearchView: View {
                 }
             }
         }
-        .onChange(of: router.selectedTabIndex) { _, _ in
+        .onChange(of: router.selectedTabIndex) { _ in
             if !isPushed {
                 focusIfSearchTab()
             }
@@ -657,7 +657,7 @@ struct SearchView: View {
     }
 
     private var noResultsView: some View {
-        ContentUnavailableView(
+        AudiaUnavailableView(
             "No Results",
             systemImage: "magnifyingglass",
             description: Text("No results found for \"\(viewModel.submittedQuery)\"")
@@ -665,7 +665,7 @@ struct SearchView: View {
     }
 
     private var noRecentSearchesView: some View {
-        ContentUnavailableView(
+        AudiaUnavailableView(
             "No Recent Searches",
             systemImage: "magnifyingglass",
             description: Text("Your recent searches will appear here.")
@@ -673,7 +673,7 @@ struct SearchView: View {
     }
 
     private func errorView(_ error: Error?) -> some View {
-        ContentUnavailableView(
+        AudiaUnavailableView(
             "Search failed",
             systemImage: "exclamationmark.triangle",
             description: Text(error?.localizedDescription ?? "Something went wrong.")

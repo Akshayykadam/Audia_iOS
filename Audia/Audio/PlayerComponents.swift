@@ -80,7 +80,7 @@ struct PlayerPlayPauseButton: View {
             Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                 .font(.system(size: 38, weight: .bold))
                 .foregroundStyle(AudiaTheme.textPrimary)
-                .contentTransition(.symbolEffect(.replace))
+                .audiaSymbolReplaceTransition()
                 .frame(width: 64, height: 64)
                 .contentShape(Rectangle())
         }
@@ -111,7 +111,7 @@ struct PlaybackControlsRow: View {
                 Image(systemName: playbackMode.iconName)
                     .font(.satoshi(size: 19, weight: .semibold))
                     .foregroundStyle(playbackMode.isActive ? AudiaTheme.primary : Color.primary.opacity(0.76))
-                    .contentTransition(.symbolEffect(.replace))
+                    .audiaSymbolReplaceTransition()
                     .frame(width: 44, height: 44)
             }
             .buttonStyle(BouncyScaleButtonStyle(scale: 0.85))

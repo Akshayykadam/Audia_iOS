@@ -7,7 +7,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.settingsStore) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var downloadManager = DownloadManager.shared
     @State private var storageBytes: Int64 = 0
@@ -67,8 +67,6 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        @Bindable var settings = settings
-
         ZStack(alignment: .top) {
             ScrollViewReader { proxy in
                 List {
@@ -248,7 +246,7 @@ struct SettingsView: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .contentMargins(.top, 56, for: .scrollContent)
+            .audiaScrollContentTopMargin(56)
             .appListBottomClearance()
             .onAppear {
                 if AppRouter.shared.settingsTargetSection == "downloads" {
@@ -278,7 +276,7 @@ struct SettingsView: View {
             }
         )
         .task { await refreshStats() }
-        .onChange(of: downloadManager.persistedDownloadCount) { _, _ in
+        .onChange(of: downloadManager.persistedDownloadCount) { _ in
             Task { await refreshStats() }
         }
     }

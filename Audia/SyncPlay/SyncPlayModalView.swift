@@ -6,11 +6,11 @@
 import SwiftUI
 
 struct SyncPlayModalView: View {
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
 
-    private let syncPlay = SyncPlayManager.shared
+    @ObservedObject private var syncPlay = SyncPlayManager.shared
     @Namespace private var tabNamespace
 
     @State private var selectedTab: ModalTab = .host
@@ -87,7 +87,7 @@ struct SyncPlayModalView: View {
         .onDisappear {
             syncPlay.stopDiscovery()
         }
-        .onChange(of: scenePhase) { _, newPhase in
+        .onChange(of: scenePhase) { newPhase in
             if newPhase == .active {
                 syncPlay.startDiscovery()
             } else {

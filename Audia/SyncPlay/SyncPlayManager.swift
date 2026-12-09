@@ -5,11 +5,9 @@
 
 import Combine
 import Foundation
-import Observation
 
-@Observable
 @MainActor
-final class SyncPlayManager {
+final class SyncPlayManager: ObservableObject {
     static let shared = SyncPlayManager()
 
     let repository = SyncPlayRepository()
@@ -17,12 +15,13 @@ final class SyncPlayManager {
     private let localServer = LocalSyncPlayServer()
     private let localDiscoveryManager = LocalDiscoveryManager()
 
-    var isModalPresented = false
-    var sessionTerminationNotice: String?
+    @Published var isModalPresented = false
+    @Published var sessionTerminationNotice: String?
 
-    private(set) var isLocalHosting = false
-    private(set) var isStartingLocalHost = false
-    private(set) var localServerUrl: String?
+    @Published private(set) var isLocalHosting = false
+    @Published private(set) var isStartingLocalHost = false
+    @Published private(set) var localServerUrl: String?
+    private var cancellables = Set<AnyCancellable>()
 
     var session: SyncRoomSnapshot? { repository.currentSession }
     var connectionState: SyncConnectionState { repository.connectionState }
@@ -72,6 +71,15 @@ final class SyncPlayManager {
 
     private init() {
         self.driftCorrector = DriftCorrector(timeSyncEngine: repository.timeSyncEngine)
+        repository.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        driftCorrector.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        localDiscoveryManager.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
         setupCallbacks()
     }
 

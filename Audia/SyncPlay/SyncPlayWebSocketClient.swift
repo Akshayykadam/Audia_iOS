@@ -3,8 +3,8 @@
 //  Audia
 //
 
+import Combine
 import Foundation
-import Observation
 
 enum SyncConnectionState: Equatable, Sendable {
     case disconnected
@@ -19,12 +19,11 @@ enum SyncConnectionState: Equatable, Sendable {
     }
 }
 
-@Observable
 @MainActor
-final class SyncPlayWebSocketClient: NSObject {
+final class SyncPlayWebSocketClient: NSObject, ObservableObject {
     static let defaultServerUrl = "wss://audia-syncplay.onrender.com"
 
-    private(set) var connectionState: SyncConnectionState = .disconnected
+    @Published private(set) var connectionState: SyncConnectionState = .disconnected
     var onMessage: ((ServerSyncMessage) -> Void)?
     var onConnectionStateChanged: ((SyncConnectionState) -> Void)?
 

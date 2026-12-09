@@ -92,7 +92,7 @@ struct RecentlyPlayedWidgetView: View {
                 RecentlyPlayedMediumView(entry: entry, colorScheme: colorScheme, renderingMode: renderingMode)
             }
         }
-        .containerBackground(for: .widget) {
+        .audiaWidgetBackground {
             AudiaWidgetTheme.backgroundColor(for: colorScheme)
         }
     }
@@ -113,7 +113,7 @@ private struct RecentlyPlayedSmallView: View {
                     if let artwork = first.artwork {
                         Image(uiImage: artwork)
                             .resizable()
-                            .widgetAccentedRenderingMode(.fullColor)
+                            .audiaFullColorWidgetArtwork()
                             .aspectRatio(contentMode: .fill)
                     } else {
                         AudiaWidgetTheme.placeholderGradient(for: colorScheme)
@@ -221,7 +221,7 @@ private struct RecentlyPlayedMediumView: View {
                                 if let artwork = tuple.artwork {
                                     Image(uiImage: artwork)
                                         .resizable()
-                                        .widgetAccentedRenderingMode(.fullColor)
+                                        .audiaFullColorWidgetArtwork()
                                         .aspectRatio(contentMode: .fill)
                                 } else {
                                     AudiaWidgetTheme.placeholderGradient(for: colorScheme)
@@ -314,7 +314,7 @@ private struct RecentlyPlayedLargeView: View {
                                     if let artwork = tuple.artwork {
                                         Image(uiImage: artwork)
                                             .resizable()
-                                            .widgetAccentedRenderingMode(.fullColor)
+                                            .audiaFullColorWidgetArtwork()
                                             .aspectRatio(contentMode: .fill)
                                     } else {
                                         AudiaWidgetTheme.placeholderGradient(for: colorScheme)
@@ -360,22 +360,37 @@ private struct RecentlyPlayedLargeView: View {
 
 // MARK: - Widget Configuration
 
+private func makeRecentlyPlayedWidgetConfiguration(kind: String) -> some WidgetConfiguration {
+    StaticConfiguration(kind: kind, provider: RecentlyPlayedTimelineProvider()) { entry in
+        RecentlyPlayedWidgetView(entry: entry)
+    }
+    .configurationDisplayName("Recently Played")
+    .description("Quickly play your recent tracks and albums.")
+    .supportedFamilies([
+        .systemSmall,
+        .systemMedium,
+        .systemLarge
+    ])
+}
+
+@available(iOS 17.0, *)
 public struct AudiaRecentlyPlayedWidget: Widget {
     public static let kind = "AudiaRecentlyPlayedWidget"
 
     public init() {}
 
     public var body: some WidgetConfiguration {
-        StaticConfiguration(kind: Self.kind, provider: RecentlyPlayedTimelineProvider()) { entry in
-            RecentlyPlayedWidgetView(entry: entry)
-        }
-        .configurationDisplayName("Recently Played")
-        .description("Quickly play your recent tracks and albums.")
-        .containerBackgroundRemovable(false)
-        .supportedFamilies([
-            .systemSmall,
-            .systemMedium,
-            .systemLarge
-        ])
+        makeRecentlyPlayedWidgetConfiguration(kind: Self.kind)
+            .containerBackgroundRemovable(false)
+    }
+}
+
+public struct AudiaRecentlyPlayedWidgetLegacy: Widget {
+    public static let kind = "AudiaRecentlyPlayedWidget"
+
+    public init() {}
+
+    public var body: some WidgetConfiguration {
+        makeRecentlyPlayedWidgetConfiguration(kind: Self.kind)
     }
 }

@@ -3,26 +3,25 @@
 //  Audia
 //
 
+import Combine
 import Nuke
 import SwiftUI
 
 // MARK: - View Model
 
 @MainActor
-@Observable
-final class PodcastScrollBarState {
-    var progress: CGFloat = 0
+final class PodcastScrollBarState: ObservableObject {
+    @Published var progress: CGFloat = 0
 }
 
 @MainActor
-@Observable
-final class PodcastDetailViewModel {
+final class PodcastDetailViewModel: ObservableObject {
     let browseId: String
-    var podcast: PodcastDetailInfo?
-    var isLoading = true
-    var error: Error?
-    var isSubscribed = false
-    var episodePositions: [String: EpisodePosition] = [:]
+    @Published var podcast: PodcastDetailInfo?
+    @Published var isLoading = true
+    @Published var error: Error?
+    @Published var isSubscribed = false
+    @Published var episodePositions: [String: EpisodePosition] = [:]
 
     private let innerTube = InnerTubeClient.audiaShared
 
@@ -457,17 +456,17 @@ extension PodcastDetailViewModel {
 
 struct PodcastDetailView: View {
     let browseId: String
-    @State private var viewModel: PodcastDetailViewModel
+    @StateObject private var viewModel: PodcastDetailViewModel
     @State private var pendingRoute: DetailRoute?
     @State private var showMoreSheet = false
-    @State private var scrollBarState = PodcastScrollBarState()
+    @StateObject private var scrollBarState = PodcastScrollBarState()
     @State private var heroAmbientImage: UIImage?
 
     @ObservedObject private var downloadManager = DownloadManager.shared
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings: SettingsStore
 
     private static let barFadeStart: CGFloat = 200
     private static let barFadeDistance: CGFloat = 60
@@ -479,7 +478,7 @@ struct PodcastDetailView: View {
 
     init(browseId: String) {
         self.browseId = browseId
-        _viewModel = State(initialValue: PodcastDetailViewModel(browseId: browseId))
+        _viewModel = StateObject(wrappedValue: PodcastDetailViewModel(browseId: browseId))
     }
 
     var body: some View {
@@ -497,18 +496,11 @@ struct PodcastDetailView: View {
             }
             .scrollDisabled(viewModel.isLoading || viewModel.error != nil || viewModel.podcast == nil)
             .miniPlayerTracksScroll()
-            .onScrollGeometryChange(
-                for: CGFloat.self,
-                of: {
-                    let raw = min(max(($0.contentOffset.y - Self.barFadeStart) / Self.barFadeDistance, 0), 1)
-                    return (raw * 24).rounded() / 24
-                },
-                action: { _, newProgress in
-                    if scrollBarState.progress != newProgress {
-                        scrollBarState.progress = newProgress
-                    }
+            .audiaOnScrollFadeProgress(start: Self.barFadeStart, distance: Self.barFadeDistance, steps: 24) { newProgress in
+                if scrollBarState.progress != newProgress {
+                    scrollBarState.progress = newProgress
                 }
-            )
+            }
             .ignoresSafeArea(edges: .top)
             .toolbar(.hidden, for: .navigationBar)
 
@@ -529,7 +521,7 @@ struct PodcastDetailView: View {
             }
             await loadHeroAmbientImage()
         }
-        .onChange(of: viewModel.podcast?.thumbnailUrl) { _, _ in
+        .onChange(of: viewModel.podcast?.thumbnailUrl) { _ in
             Task { await loadHeroAmbientImage() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .podcastPlaybackUpdated)) { _ in
@@ -581,43 +573,12 @@ struct PodcastDetailView: View {
                         .lineLimit(3)
                 }
 
-                GlassEffectContainer(spacing: 10) {
-                    HStack(spacing: 10) {
-                        if !podcast.episodes.isEmpty {
-                            Button {
-                                Haptics.playTrack()
-                                playAll(podcast)
-                            } label: {
-                                Label("Play Latest", systemImage: "play.fill")
-                                    .font(.satoshi(.subheadline, weight: .bold))
-                                    .foregroundStyle(AudiaTheme.onPrimary)
-                                    .padding(.horizontal, 18)
-                                    .frame(height: 42)
-                                    .background(effectiveAccent, in: Capsule())
-                            }
-                            .buttonStyle(BouncyScaleButtonStyle(scale: 0.95))
-                        }
-
-                        Button {
-                            Haptics.selection()
-                            Task { await viewModel.toggleSubscribe() }
-                        } label: {
-                            Label(
-                                viewModel.isSubscribed ? "Subscribed" : "Subscribe",
-                                systemImage: viewModel.isSubscribed ? "bookmark.fill" : "bookmark"
-                            )
-                            .font(.satoshi(.subheadline, weight: .semibold))
-                            .foregroundStyle(viewModel.isSubscribed ? effectiveAccent : AudiaTheme.textPrimary)
-                            .padding(.horizontal, 18)
-                            .frame(height: 42)
-                            .contentShape(Capsule())
-                            .audiaGlassCapsule(isActive: viewModel.isSubscribed, isInteractive: true)
-                        }
-                        .buttonStyle(BouncyScaleButtonStyle(scale: 0.95))
-                        .accessibilityLabel(viewModel.isSubscribed ? "Unsubscribe from podcast" : "Subscribe to podcast")
-
-                        Spacer(minLength: 0)
+                if #available(iOS 26.0, *) {
+                    GlassEffectContainer(spacing: 10) {
+                        podcastActionButtons(podcast: podcast)
                     }
+                } else {
+                    podcastActionButtons(podcast: podcast)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -637,6 +598,46 @@ struct PodcastDetailView: View {
             }
         }
         .appBottomClearance()
+    }
+
+    @ViewBuilder
+    private func podcastActionButtons(podcast: PodcastDetailInfo) -> some View {
+        HStack(spacing: 10) {
+            if !podcast.episodes.isEmpty {
+                Button {
+                    Haptics.playTrack()
+                    playAll(podcast)
+                } label: {
+                    Label("Play Latest", systemImage: "play.fill")
+                        .font(.satoshi(.subheadline, weight: .bold))
+                        .foregroundStyle(AudiaTheme.onPrimary)
+                        .padding(.horizontal, 18)
+                        .frame(height: 42)
+                        .background(effectiveAccent, in: Capsule())
+                }
+                .buttonStyle(BouncyScaleButtonStyle(scale: 0.95))
+            }
+
+            Button {
+                Haptics.selection()
+                Task { await viewModel.toggleSubscribe() }
+            } label: {
+                Label(
+                    viewModel.isSubscribed ? "Subscribed" : "Subscribe",
+                    systemImage: viewModel.isSubscribed ? "bookmark.fill" : "bookmark"
+                )
+                .font(.satoshi(.subheadline, weight: .semibold))
+                .foregroundStyle(viewModel.isSubscribed ? effectiveAccent : AudiaTheme.textPrimary)
+                .padding(.horizontal, 18)
+                .frame(height: 42)
+                .contentShape(Capsule())
+                .audiaGlassCapsule(isActive: viewModel.isSubscribed, isInteractive: true)
+            }
+            .buttonStyle(BouncyScaleButtonStyle(scale: 0.95))
+            .accessibilityLabel(viewModel.isSubscribed ? "Unsubscribe from podcast" : "Subscribe to podcast")
+
+            Spacer(minLength: 0)
+        }
     }
 
     @ViewBuilder
@@ -1007,8 +1008,8 @@ private struct EpisodeRowView: View {
     var onTap: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(SettingsStore.self) private var settings
-    @State private var podcastPlayer = PodcastPlayerController.shared
+    @EnvironmentObject private var settings: SettingsStore
+    @ObservedObject private var podcastPlayer = PodcastPlayerController.shared
 
     private var effectiveAccent: Color {
         settings.accentName == AccentPreset.all.first?.name ? AudiaTheme.primary : settings.accentColor

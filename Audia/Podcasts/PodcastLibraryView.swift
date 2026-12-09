@@ -10,7 +10,7 @@ import SwiftUI
 struct PodcastLibraryView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     @ObservedObject private var downloadManager = DownloadManager.shared
 
     @State private var subscribedShows: [PodcastEntity] = []
@@ -46,7 +46,7 @@ struct PodcastLibraryView: View {
         .onReceive(NotificationCenter.default.publisher(for: .libraryPlaylistsUpdated)) { _ in
             Task { await loadContent() }
         }
-        .onChange(of: downloadManager.tracks) { _, _ in
+        .onChange(of: downloadManager.tracks) { _ in
             Task { await loadContent() }
         }
     }
@@ -132,7 +132,7 @@ struct PodcastLibraryView: View {
                 if subscribedShows.isEmpty && downloadedEpisodes.isEmpty {
                     VStack(spacing: 8) {
                         Spacer().frame(height: 36)
-                        ContentUnavailableView {
+                        AudiaUnavailableView {
                             Label {
                                 Text("No Podcasts Yet")
                             } icon: {
@@ -162,18 +162,11 @@ struct PodcastLibraryView: View {
         }
         .refreshable { await loadContent() }
         .miniPlayerTracksScroll()
-        .onScrollGeometryChange(
-            for: CGFloat.self,
-            of: {
-                let raw = min(max(($0.contentOffset.y - Self.barFadeStart) / Self.barFadeDistance, 0), 1)
-                return (raw * 40).rounded() / 40
-            },
-            action: { _, newProgress in
-                if barProgress != newProgress {
-                    barProgress = newProgress
-                }
+        .audiaOnScrollFadeProgress(start: Self.barFadeStart, distance: Self.barFadeDistance, steps: 40) { newProgress in
+            if barProgress != newProgress {
+                barProgress = newProgress
             }
-        )
+        }
         .ignoresSafeArea(edges: .top)
     }
 

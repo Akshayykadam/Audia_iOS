@@ -3,18 +3,17 @@
 //  Audia
 //
 
+import Combine
 import Darwin
 import Foundation
 import Network
-import Observation
 
-@Observable
 @MainActor
-final class LocalDiscoveryManager: NSObject {
+final class LocalDiscoveryManager: NSObject, ObservableObject {
     static let serviceType = "_audiasync._tcp"
     static let defaultPort = 8088
 
-    private(set) var discoveredSessions: [DiscoveredSession] = []
+    @Published private(set) var discoveredSessions: [DiscoveredSession] = []
 
     private var browser: NWBrowser?
     private var advertiser: NetService?

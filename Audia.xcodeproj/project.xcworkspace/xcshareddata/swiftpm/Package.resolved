@@ -1,5 +1,5 @@
 {
-  "originHash" : "0ce07dc01276a26151a79683f67229db741fb5ec8bba83bd40313248587f1489",
+  "originHash" : "e8c780ec217efdd07b7f0ffb4c2a8c63f547c9d45ec2a84146592c2a82c42526",
   "pins" : [
     {
       "identity" : "grdb.swift",
@@ -35,15 +35,6 @@
       "state" : {
         "revision" : "83e19143355b02e9261edb2323b3e1e93287ebb9",
         "version" : "12.9.0"
-      }
-    },
-    {
-      "identity" : "swiftytube",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/SwiftyMedia/SwiftyTube.git",
-      "state" : {
-        "revision" : "81d42f72d5fc457a2f3de57d4724f935915cef3c",
-        "version" : "0.0.9"
       }
     }
   ],

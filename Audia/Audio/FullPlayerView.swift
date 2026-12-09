@@ -9,9 +9,9 @@ struct FullPlayerView: View {
     let onCollapse: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     private let player = PlayerController.shared
-    @Bindable private var np = NowPlaying.shared
+    @ObservedObject private var np = NowPlaying.shared
     @State private var editingProgress: Float = 0
     @State private var isEditingSlider = false
     @State private var collapseOffset: CGFloat = 0
@@ -96,15 +96,55 @@ struct FullPlayerView: View {
                         )
                     )
                     .overlay(alignment: .top) {
-                        LinearGradient(
-                            colors: [
-                                Color.black.opacity(0.24),
-                                Color.clear
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .frame(height: geometry.safeAreaInsets.top + 64)
+                        let topFadeHeight = geometry.safeAreaInsets.top + 92
+                        let coverTint = (np.videoId != nil && np.dominantColors.first != Color.black)
+                            ? (np.dominantColors.first ?? Color.black)
+                            : Color.black
+                        ZStack(alignment: .top) {
+                            artworkImage
+                                .frame(
+                                    width: geometry.size.width,
+                                    height: totalH * 0.64
+                                )
+                                .clipped()
+                                .saturation(1.15)
+                                .blur(radius: 24)
+                                .frame(height: topFadeHeight, alignment: .top)
+                                .clipped()
+                                .mask(
+                                    LinearGradient(
+                                        stops: [
+                                            .init(color: .black, location: 0.0),
+                                            .init(color: .black.opacity(0.78), location: 0.50),
+                                            .init(color: .clear, location: 1.0)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+
+                            LinearGradient(
+                                stops: [
+                                    .init(color: coverTint.opacity(0.58), location: 0.0),
+                                    .init(color: coverTint.opacity(0.24), location: 0.54),
+                                    .init(color: Color.clear, location: 1.0)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .frame(height: topFadeHeight)
+
+                            LinearGradient(
+                                stops: [
+                                    .init(color: Color.black.opacity(0.18), location: 0.0),
+                                    .init(color: Color.clear, location: 1.0)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .frame(height: geometry.safeAreaInsets.top + 36)
+                        }
+                        .frame(height: topFadeHeight, alignment: .top)
                         .allowsHitTesting(false)
                     }
                     .scaleEffect(isImmersiveArtwork ? 1.0 : 1.06, anchor: .top)
@@ -145,22 +185,22 @@ struct FullPlayerView: View {
             .animation(.easeInOut(duration: 0.24), value: showQueue)
             .animation(.spring(response: 0.42, dampingFraction: 0.88), value: showLyrics)
             .simultaneousGesture(collapseDrag)
-            .onChange(of: np.videoId) { _, _ in
+            .onChange(of: np.videoId) { _ in
                 np.isVideoMode = false
                 showQueue = false
             }
-            .onChange(of: settings.audioOnlyMode) { _, newValue in
+            .onChange(of: settings.audioOnlyMode) { newValue in
                 if newValue {
                     np.isVideoMode = false
                 }
             }
-            .onChange(of: np.queueSongs.count) { _, _ in
+            .onChange(of: np.queueSongs.count) { _ in
                 np.preloadNeighborArtwork()
             }
-            .onChange(of: np.queueIndex) { _, _ in
+            .onChange(of: np.queueIndex) { _ in
                 np.preloadNeighborArtwork()
             }
-            .onChange(of: showQueue) { _, newValue in
+            .onChange(of: showQueue) { newValue in
                 if newValue { np.preloadNeighborArtwork() }
             }
             .task { np.preloadNeighborArtwork() }
@@ -336,7 +376,7 @@ struct FullPlayerView: View {
 
 private struct LyricsAmbientBackgroundView: View {
     let isLyricsMode: Bool
-    private let np = NowPlaying.shared
+    @ObservedObject private var np = NowPlaying.shared
 
     var body: some View {
         GeometryReader { geo in
@@ -486,7 +526,7 @@ private struct LyricsAmbientBackgroundView: View {
                         Image(systemName: isLiked ? "heart.fill" : "heart")
                             .font(.satoshi(size: 22, weight: .medium))
                             .foregroundStyle(isLiked ? Color.white : Color.white.opacity(0.76))
-                            .contentTransition(.symbolEffect(.replace))
+                            .audiaSymbolReplaceTransition()
                             .frame(width: 36, height: 28)
                             .contentShape(Rectangle())
                     }
@@ -621,7 +661,7 @@ private struct LyricsAmbientBackgroundView: View {
 
 private struct FullPlayerProgressSlider: View {
     let horizontalPadding: CGFloat
-    @Bindable private var np = NowPlaying.shared
+    @ObservedObject private var np = NowPlaying.shared
     private let player = PlayerController.shared
     @State private var editingProgress: Float = 0
     @State private var isEditingSlider = false

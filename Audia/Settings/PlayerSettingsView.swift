@@ -6,11 +6,9 @@
 import SwiftUI
 
 struct PlayerSettingsView: View {
-    @Environment(\.settingsStore) private var settings
+    @EnvironmentObject private var settings: SettingsStore
 
     var body: some View {
-        @Bindable var settings = settings
-
         List {
             Section {
                 SettingsNavigationRow("Equalizer", icon: "slider.vertical.3") {

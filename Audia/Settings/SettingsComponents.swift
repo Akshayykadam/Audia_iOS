@@ -24,7 +24,7 @@ struct SettingsIconLabel: View {
 }
 
 struct SettingsNavigationRow<Destination: View>: View {
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     let title: String
     let icon: String
     @ViewBuilder var destination: () -> Destination
@@ -46,7 +46,7 @@ struct SettingsNavigationRow<Destination: View>: View {
 }
 
 struct SettingsToggleRow: View {
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     let title: String
     let icon: String?
     @Binding var isOn: Bool
@@ -72,7 +72,7 @@ struct SettingsToggleRow: View {
 }
 
 struct SettingsPickerRow<T: SettingsOption>: View {
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     let title: String
     let icon: String?
     @Binding var selection: T

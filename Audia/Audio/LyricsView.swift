@@ -7,7 +7,7 @@ import SwiftUI
 
 struct LyricsScrollSection: View {
     @Environment(\.colorScheme) private var colorScheme
-    @Bindable private var np = NowPlaying.shared
+    @ObservedObject private var np = NowPlaying.shared
     private let player = PlayerController.shared
 
     @State private var result: LyricsResult?
@@ -44,7 +44,7 @@ struct LyricsScrollSection: View {
             } else if let result, !result.lines.isEmpty {
                 ScrollViewReader { proxy in
                     ScrollView(.vertical, showsIndicators: false) {
-                        LazyVStack(alignment: .leading, spacing: 22) {
+                        LazyVStack(alignment: .leading, spacing: 26) {
                             Spacer().frame(height: 18)
 
                             ForEach(Array(result.lines.enumerated()), id: \.element.id) { index, line in
@@ -54,7 +54,7 @@ struct LyricsScrollSection: View {
 
                             Spacer().frame(height: 110)
                         }
-                        .padding(.horizontal, 28)
+                        .padding(.horizontal, 24)
                     }
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 6)
@@ -94,7 +94,7 @@ struct LyricsScrollSection: View {
                             endPoint: .bottom
                         )
                     )
-                    .onChange(of: activeLineIndex) { _, newIdx in
+                    .onChange(of: activeLineIndex) { newIdx in
                         guard let newIdx, result.lines.indices.contains(newIdx), !isUserScrolling else { return }
                         withAnimation(.spring(response: 0.58, dampingFraction: 0.86)) {
                             proxy.scrollTo(result.lines[newIdx].id, anchor: UnitPoint(x: 0.5, y: 0.32))
@@ -155,17 +155,17 @@ struct LyricsScrollSection: View {
             return isActive ? 1.0 : (distance == 1 ? 0.40 : 0.28)
         }()
 
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 7) {
             Text(line.text)
-                .font(.satoshi(size: 27, weight: .bold))
-                .lineSpacing(2)
+                .font(.satoshi(size: 33, weight: .bold))
+                .lineSpacing(3)
                 .foregroundStyle(AudiaTheme.textPrimary.opacity(textOpacity))
                 .multilineTextAlignment(.leading)
 
             if let romanized = line.romanizedText, !romanized.isEmpty {
                 Text(romanized)
-                    .font(.satoshi(size: 16, weight: .medium))
-                    .lineSpacing(1.5)
+                    .font(.satoshi(size: 18, weight: .medium))
+                    .lineSpacing(2)
                     .foregroundStyle(AudiaTheme.textPrimary.opacity(isActive ? 0.78 : (isUserScrolling ? 0.5 : 0.3)))
                     .multilineTextAlignment(.leading)
                     .transition(.opacity.combined(with: .move(edge: .top)))

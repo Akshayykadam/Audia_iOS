@@ -1,0 +1,59 @@
+# SwiftyTube
+
+InnerTube package for iOS. Talk to YouTube's servers, resolve playable streams, mint PoTokens.
+
+## Requirements
+
+iOS 17+ / macOS 13+, Swift 5.9+, Xcode 16+. No third-party dependencies.
+
+## Install
+
+**File → Add Package Dependencies**, enter the repo URL:
+
+```swift
+.package(url: "https://github.com/686udjie/SwiftyTube.git", from: "0.0.9")
+```
+
+Add `SwiftyTube` to your target, then `import SwiftyTube`.
+
+## Quick start
+
+```swift
+let tube = InnerTubeClient(config: .music) // or .youtube
+
+let auth = try SessionImporter.importSession(from: cookieString)
+await tube.loadState(from: myStore) // conforms to AuthStateProvider
+
+let request = StreamResolveRequest.playback(videoId: id)
+let result = try await StreamFallback.resolveFirstValid(
+    request, using: tube, providers: .live
+)
+player.play(url: result.streamUrl)
+```
+
+Guest (signed-out) use works for public content - skip sign-in.
+
+Sessions captured from a webview have hard requirements (desktop Safari UA,
+poll-not-snap cookie harvest, accounts.google.com round trip for stale
+tokens) — see [Docs/Usage.md "Webview sign-in"](Docs/Usage.md#webview-sign-in).
+
+## What it covers
+
+Transport (`browse`/`search`/`next`/`player`, likes, playlists, subs), comments (load, sort, replies, vote, post, edit, delete, report), stream resolution (format scoring, 9-client fallback, validation, caches), cipher (player.js, deobfuscation, n-transform, self-healing configs), PoToken minting, session import, Keychain helper. YouTube support (browse ids, search filters, suggestions, and `YouTubeFeedParser`/`YouTubeWatchParser`/`YouTubeChannelParser`/`YouTubeTranscript` for feeds, watch pages, channel tabs and captions). Details with examples: [Docs/Usage](Docs/Usage.md), [Music](Docs/Music.md), [YouTube](Docs/YouTube.md).
+
+## What apps own
+
+UI, databases, settings, Keychain service names, playback. Transport returns raw JSON; the bundled YouTube parsers are optional helpers - you decide the rest.
+
+## Resources
+
+Bundled with the package (`SwiftyTube/Resources/`, resolved via `Bundle.module`):
+
+- `player_configs.json` - offline cipher configs
+- `po_token.html` - PoToken minter page
+
+Apps that already embed their own copies keep working — those are checked as a fallback.
+
+## License
+
+This repo is licensed under [GPLv3](https://github.com/686udjie/SwiftyTube/blob/main/LICENSE.txt). SwiftyTube is not affiliated with, endorsed, or sponsored by Google or YouTube.

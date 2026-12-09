@@ -6,9 +6,9 @@
 import SwiftUI
 
 struct HomeScreenView: View {
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     @ObservedObject private var router = AppRouter.shared
-    @State private var viewModel = HomeViewModel()
+    @StateObject private var viewModel = HomeViewModel()
 
     @State private var pendingRoute: DetailRoute?
     @State private var speedDialEntries: [SpeedDialEntry] = []
@@ -45,7 +45,7 @@ struct HomeScreenView: View {
             .audiaScreenBackground()
             .toolbar(.hidden, for: .navigationBar)
             .detailRouteDestinations()
-            .onChange(of: pendingRoute) { _, route in
+            .onChange(of: pendingRoute) { route in
                 if let route {
                     router.homePath.append(route)
                     pendingRoute = nil
@@ -129,17 +129,17 @@ struct HomeScreenView: View {
             await reloadSpeedDial()
             await SyncBridge.checkAndSyncIfStale()
         }
-        .onChange(of: settings.hideExplicit) { _, _ in
+        .onChange(of: settings.hideExplicit) { _ in
             viewModel.syncSettings()
         }
-        .onChange(of: settings.showQuickPicks) { _, _ in
+        .onChange(of: settings.showQuickPicks) { _ in
             viewModel.syncSettings()
             Task { await viewModel.refresh() }
         }
-        .onChange(of: settings.topListsLength) { _, _ in
+        .onChange(of: settings.topListsLength) { _ in
             Task { await viewModel.refresh() }
         }
-        .onChange(of: settings.contentCountry) { _, _ in
+        .onChange(of: settings.contentCountry) { _ in
             Task { await viewModel.refresh() }
         }
     }
@@ -315,7 +315,7 @@ struct HomeScreenView: View {
     }
 
     private func errorView(_ error: Error) -> some View {
-        ContentUnavailableView(
+        AudiaUnavailableView(
             "Couldn't load your homescreen",
             systemImage: "wifi.slash",
             description: Text(error.localizedDescription)

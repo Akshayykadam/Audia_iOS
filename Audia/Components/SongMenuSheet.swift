@@ -10,11 +10,11 @@ struct SongMenuSheet: View {
     var onNavigate: ((DetailRoute) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.settingsStore) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     @ObservedObject private var downloadManager = DownloadManager.shared
     @ObservedObject private var likeStore = LikeStore.shared
 
-    @State private var pin = PinState()
+    @StateObject private var pin = PinState()
     @State private var showPlaylistPicker = false
     @State private var showArtistPicker = false
     @State private var showShareDialog = false

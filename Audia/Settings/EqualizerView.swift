@@ -15,7 +15,7 @@ struct EqualizerView: View {
     var isSheet: Bool = false
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.settingsStore) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     @State private var dragIndex: Int?
     @State private var showSavePresetPrompt = false
     @State private var newPresetName = ""
@@ -99,38 +99,36 @@ struct EqualizerView: View {
     }
 
     var body: some View {
-        @Bindable var settings = settings
-
         ZStack(alignment: .top) {
             if isSheet {
                 ScrollView {
                     VStack(spacing: 12) {
-                        presetDropdownRow(settings: settings)
+                        presetDropdownRow()
                             .padding(.horizontal, 16)
 
-                        equalizerCard(settings: settings)
+                        equalizerCard()
                             .padding(.horizontal, 16)
                     }
                     .padding(.top, 4)
                     .padding(.bottom, 12)
                 }
-                .contentMargins(.top, 68, for: .scrollContent)
+                .audiaScrollContentTopMargin(68)
             } else {
                 ScrollView {
                     VStack(spacing: 16) {
-                        presetDropdownRow(settings: settings)
+                        presetDropdownRow()
                             .padding(.horizontal, 16)
 
-                        equalizerCard(settings: settings)
+                        equalizerCard()
                             .padding(.horizontal, 16)
 
-                        controlsCard(settings: settings)
+                        controlsCard()
                             .padding(.horizontal, 16)
                     }
                     .padding(.top, 6)
                     .appBottomClearance()
                 }
-                .contentMargins(.top, 56, for: .scrollContent)
+                .audiaScrollContentTopMargin(56)
             }
 
             customTopBar
@@ -142,7 +140,7 @@ struct EqualizerView: View {
                 Color.clear
             }
         }
-        .containerBackground(.clear, for: .navigation)
+        .audiaNavigationClearBackground()
         .toolbar(.hidden, for: .navigationBar)
         .textPrompt(
             "Save Custom Preset",
@@ -161,7 +159,7 @@ struct EqualizerView: View {
 
     // MARK: - Dropdown Preset Picker
 
-    private func presetDropdownRow(settings: SettingsStore) -> some View {
+    private func presetDropdownRow() -> some View {
         HStack(spacing: 10) {
             Menu {
                 Section("Built-in") {
@@ -282,9 +280,8 @@ struct EqualizerView: View {
 
     // MARK: - Graph Card
 
-    private func equalizerCard(settings: SettingsStore) -> some View {
-        @Bindable var settings = settings
-        return VStack(spacing: isSheet ? 8 : 12) {
+    private func equalizerCard() -> some View {
+        VStack(spacing: isSheet ? 8 : 12) {
             HStack {
                 Text(LocalizedStringKey(settings.equalizerEnabled ? "Equalizer On" : "Equalizer Off"))
                     .font(.satoshi(.subheadline, weight: .semibold))
@@ -334,7 +331,7 @@ struct EqualizerView: View {
                     .audiaGlassCard(cornerRadius: 18)
             }
         }
-        .onChange(of: settings.equalizerEnabled) { _, _ in
+        .onChange(of: settings.equalizerEnabled) { _ in
             Haptics.light()
             PlayerController.shared.applyPlaybackSettings()
         }
@@ -342,7 +339,7 @@ struct EqualizerView: View {
 
     // MARK: - Boost & Device Profile Controls
 
-    private func bassBinding(settings: SettingsStore) -> Binding<Double> {
+    private func bassBinding() -> Binding<Double> {
         Binding(
             get: {
                 guard settings.equalizerGains.indices.contains(0) else { return 0 }
@@ -366,7 +363,7 @@ struct EqualizerView: View {
         )
     }
 
-    private func trebleBinding(settings: SettingsStore) -> Binding<Double> {
+    private func trebleBinding() -> Binding<Double> {
         Binding(
             get: {
                 guard settings.equalizerGains.indices.contains(9) else { return 0 }
@@ -427,20 +424,19 @@ struct EqualizerView: View {
         }
     }
 
-    private func controlsCard(settings: SettingsStore) -> some View {
-        @Bindable var settings = settings
-        return VStack(spacing: isSheet ? 12 : 16) {
+    private func controlsCard() -> some View {
+        VStack(spacing: isSheet ? 12 : 16) {
             // Tone & Boost sliders card
             VStack(spacing: 16) {
                 macroSlider(
                     title: "Bass",
-                    value: bassBinding(settings: settings),
+                    value: bassBinding(),
                     accentColor: effectiveAccent
                 )
 
                 macroSlider(
                     title: "Treble",
-                    value: trebleBinding(settings: settings),
+                    value: trebleBinding(),
                     accentColor: effectiveAccent
                 )
             }
@@ -476,7 +472,7 @@ struct EqualizerView: View {
                         step: 0.5
                     )
                     .tint(effectiveAccent)
-                    .onChange(of: settings.equalizerPreampDb) { _, newVal in
+                    .onChange(of: settings.equalizerPreampDb) { newVal in
                         if abs(newVal) < 0.05 {
                             Haptics.light()
                         } else {
@@ -576,7 +572,7 @@ struct EqualizerView: View {
                     Toggle("", isOn: $settings.equalizerPerOutputEnabled)
                         .labelsHidden()
                         .toggleStyle(.amoled)
-                        .onChange(of: settings.equalizerPerOutputEnabled) { _, enabled in
+                        .onChange(of: settings.equalizerPerOutputEnabled) { enabled in
                             Haptics.light()
                             if enabled {
                                 settings.saveCurrentEqualizerProfileIfNeeded(for: currentRoute)

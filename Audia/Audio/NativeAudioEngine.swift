@@ -16,7 +16,53 @@ import Libavcodec
 import Libavformat
 import Libavutil
 import Libswresample
-import Synchronization
+import os
+
+// MARK: - iOS 16+ Atomic Compatibility Wrapper
+
+private enum CompatAtomicOrdering {
+    case relaxed
+    case acquiring
+    case releasing
+    case acquiringAndReleasing
+    case sequentiallyConsistent
+}
+
+private final class CompatAtomic<Value: Sendable>: @unchecked Sendable {
+    private let lock: OSAllocatedUnfairLock<Value>
+
+    init(_ initialValue: Value) {
+        self.lock = OSAllocatedUnfairLock(initialState: initialValue)
+    }
+
+    func load(ordering: CompatAtomicOrdering) -> Value {
+        lock.withLock { $0 }
+    }
+
+    func store(_ newValue: Value, ordering: CompatAtomicOrdering) {
+        lock.withLock { $0 = newValue }
+    }
+
+    func exchange(_ newValue: Value, ordering: CompatAtomicOrdering) -> Value {
+        lock.withLock { state in
+            let old = state
+            state = newValue
+            return old
+        }
+    }
+}
+
+extension CompatAtomic where Value: FixedWidthInteger {
+    @discardableResult
+    func add(_ operand: Value, ordering: CompatAtomicOrdering) -> (oldValue: Value, newValue: Value) {
+        lock.withLock { state in
+            let old = state
+            let next = state &+ operand
+            state = next
+            return (old, next)
+        }
+    }
+}
 
 // MARK: - FFmpeg Error & Interrupt Helpers
 
@@ -24,8 +70,8 @@ private let ffmpegErrorEOF: Int32 = -Int32(bitPattern: 0x2046_4F45) // FFERRTAG(
 private let ffmpegErrorAgain: Int32 = -Int32(EAGAIN)
 
 private final class DecodeSessionState: @unchecked Sendable {
-    let cancelled = Atomic<Bool>(false)
-    let pendingSeek = Atomic<Int64>(-1)
+    let cancelled = CompatAtomic<Bool>(false)
+    let pendingSeek = CompatAtomic<Int64>(-1)
     func cancel() {
         cancelled.store(true, ordering: .releasing)
     }
@@ -44,8 +90,8 @@ private final class PCMFloatRingBuffer: @unchecked Sendable {
     private let mask: Int
     private let left: UnsafeMutablePointer<Float>
     private let right: UnsafeMutablePointer<Float>
-    private let writeIndex = Atomic<Int>(0)
-    private let readIndex = Atomic<Int>(0)
+    private let writeIndex = CompatAtomic<Int>(0)
+    private let readIndex = CompatAtomic<Int>(0)
 
     init(capacityPowerOfTwo: Int = 524_288) {
         self.capacity = capacityPowerOfTwo
@@ -128,20 +174,20 @@ private final class PCMFloatRingBuffer: @unchecked Sendable {
 
 private final class RenderDSPState: @unchecked Sendable {
     let ring = PCMFloatRingBuffer()
-    let isPaused = Atomic<Bool>(true)
-    let isFlushing = Atomic<Bool>(false)
-    let inRender = Atomic<Bool>(false)
-    let decoderFinished = Atomic<Bool>(false)
-    let eofDelivered = Atomic<Bool>(false)
-    let isBuffering = Atomic<Bool>(false)
+    let isPaused = CompatAtomic<Bool>(true)
+    let isFlushing = CompatAtomic<Bool>(false)
+    let inRender = CompatAtomic<Bool>(false)
+    let decoderFinished = CompatAtomic<Bool>(false)
+    let eofDelivered = CompatAtomic<Bool>(false)
+    let isBuffering = CompatAtomic<Bool>(false)
 
     // Clock tracking (source frames consumed at 48 kHz)
-    let baseTimeHundredthsMs = Atomic<Int64>(0) // time * 100_000 for lock-free double precision
-    let framesRendered = Atomic<Int64>(0)
+    let baseTimeHundredthsMs = CompatAtomic<Int64>(0) // time * 100_000 for lock-free double precision
+    let framesRendered = CompatAtomic<Int64>(0)
 
     // Spatial DSP parameters (read lock-free on render thread)
     // modeRaw: 0 = off, 1 = natural, 2 = wideStereo, 3 = surround3D, 4 = concertHall
-    let spatialMode = Atomic<Int>(0)
+    let spatialMode = CompatAtomic<Int>(0)
 
     // Pre-allocated Haas crossfeed circular delay line (0.35 ms @ 48 kHz = 17 samples)
     private let delayCapacity = 64

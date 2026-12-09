@@ -18,7 +18,7 @@ struct MiniPlayerBarView: View {
     var overrideColorScheme: ColorScheme? = nil
     let onExpand: () -> Void
 
-    @Environment(MiniPlayerScrollState.self) private var scrollState
+    @EnvironmentObject private var scrollState: MiniPlayerScrollState
     @Environment(\.colorScheme) private var colorScheme
 
     private var effectiveColorScheme: ColorScheme {
@@ -26,7 +26,7 @@ struct MiniPlayerBarView: View {
     }
 
     private let player = PlayerController.shared
-    @Bindable private var np = NowPlaying.shared
+    @ObservedObject private var np = NowPlaying.shared
 
     @State private var dragOffset: CGFloat = 0
     @State private var dragAxis: DragAxis?
@@ -84,14 +84,14 @@ struct MiniPlayerBarView: View {
                     .padding(.horizontal, 16)
             }
         }
-        .onChange(of: np.videoId) { _, _ in
+        .onChange(of: np.videoId) { _ in
             dragOffset = 0
         }
-        .onChange(of: np.queueSongs.count) { _, _ in
+        .onChange(of: np.queueSongs.count) { _ in
             dragOffset = 0
             np.preloadNeighborArtwork()
         }
-        .onChange(of: np.queueIndex) { _, _ in
+        .onChange(of: np.queueIndex) { _ in
             dragOffset = 0
             np.preloadNeighborArtwork()
         }
@@ -185,7 +185,7 @@ struct MiniPlayerBarView: View {
             player.togglePlayPause()
         }) {
             Image(systemName: np.isPlaying ? "pause.fill" : "play.fill")
-                .contentTransition(.symbolEffect(.replace))
+                .audiaSymbolReplaceTransition()
                 .font(.system(size: isCompactInline ? 15 : (isAccessory ? 17 : 20), weight: .semibold))
                 .foregroundStyle(titleColor)
                 .frame(width: isCompactInline ? 30 : 34, height: isCompactInline ? 30 : 34)
@@ -386,7 +386,7 @@ private func cachedArtwork(for videoId: String) -> UIImage? {
 // MARK: - Isolated Progress Bar
 
 private struct MiniPlayerProgressBar: View {
-    @Bindable private var np = NowPlaying.shared
+    @ObservedObject private var np = NowPlaying.shared
 
     var body: some View {
         GeometryReader { geo in

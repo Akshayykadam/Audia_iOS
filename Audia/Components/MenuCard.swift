@@ -71,7 +71,7 @@ struct MenuRow: View {
 
 /// The label half of `MenuRow`, for rows embedded in a `NavigationLink`.
 struct MenuRowLabel: View {
-    @Environment(\.settingsStore) private var settings
+    @EnvironmentObject private var settings: SettingsStore
 
     let icon: String
     let title: String

@@ -145,7 +145,11 @@ https://raw.githubusercontent.com/Akshayykadam/Audia_iOS/main/altstore.json
 
 Prefer downloading manually?
 
-Head over to [**GitHub Releases**](https://github.com/Akshayykadam/Audia_iOS/releases) and grab the latest `.ipa` file.
+<a href="https://github.com/Akshayykadam/Audia_iOS/releases/latest/download/Audia.ipa">
+  <img src=".github/assets/sideload-ipa-badge.png" alt="Sideload iOS & iPadOS IPA" width="264" height="56" />
+</a>
+
+Or head over to [**GitHub Releases**](https://github.com/Akshayykadam/Audia_iOS/releases) to browse all versions.
 
 ---
 

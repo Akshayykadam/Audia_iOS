@@ -3,8 +3,8 @@
 //  Audia
 //
 
+import Combine
 import Foundation
-import Observation
 
 /// A podcast episode surfaced on the Podcasts feed with optional show metadata.
 struct PodcastFeedEpisode: Identifiable, Hashable {
@@ -94,29 +94,28 @@ enum PodcastSearchScope: String, CaseIterable, Identifiable {
 }
 
 @MainActor
-@Observable
-final class PodcastsViewModel {
+final class PodcastsViewModel: ObservableObject {
     private static let podcastSearchParams = "EgWKAQJQAWoQEBEQEBAEEAMQBRAKEBUQCQ=="
     private static let episodeSearchParams = "EgWKAQJIAWoQEBEQEBAEEAMQBRAKEBUQCQ=="
 
-    var subscribedPodcasts: [PodcastEntity] = []
-    var continueListening: [ContinuePodcastEpisode] = []
-    var episodePositions: [String: EpisodePosition] = [:]
-    var sections: [PodcastFeedSection] = [] {
+    @Published var subscribedPodcasts: [PodcastEntity] = []
+    @Published var continueListening: [ContinuePodcastEpisode] = []
+    @Published var episodePositions: [String: EpisodePosition] = [:]
+    @Published var sections: [PodcastFeedSection] = [] {
         didSet { rebuildFilterCache() }
     }
-    var selectedFilter: String = "All" {
+    @Published var selectedFilter: String = "All" {
         didSet { updateFilteredSections() }
     }
-    private(set) var cachedFilterChips: [String] = ["All"]
-    private(set) var cachedFilteredSections: [PodcastFeedSection] = []
-    var isLoading = true
-    var isRefreshing = false
-    var error: Error?
+    @Published private(set) var cachedFilterChips: [String] = ["All"]
+    @Published private(set) var cachedFilteredSections: [PodcastFeedSection] = []
+    @Published var isLoading = true
+    @Published var isRefreshing = false
+    @Published var error: Error?
 
     // MARK: - Search State
 
-    var searchQuery: String = "" {
+    @Published var searchQuery: String = "" {
         didSet {
             let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty, hasActiveSearch {
@@ -124,12 +123,12 @@ final class PodcastsViewModel {
             }
         }
     }
-    var submittedQuery: String = ""
-    var searchScope: PodcastSearchScope = .all
-    var searchShows: [PodcastItem] = []
-    var searchEpisodes: [PodcastFeedEpisode] = []
-    var isSearching = false
-    var searchError: Error?
+    @Published var submittedQuery: String = ""
+    @Published var searchScope: PodcastSearchScope = .all
+    @Published var searchShows: [PodcastItem] = []
+    @Published var searchEpisodes: [PodcastFeedEpisode] = []
+    @Published var isSearching = false
+    @Published var searchError: Error?
 
     var hasActiveSearch: Bool {
         !submittedQuery.isEmpty || isSearching || searchError != nil

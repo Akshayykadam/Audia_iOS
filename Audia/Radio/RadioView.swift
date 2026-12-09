@@ -8,7 +8,7 @@
 import SwiftUI
 
 struct RadioView: View {
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     @ObservedObject private var router = AppRouter.shared
 
     @State private var selectedStyle: RadioStyle = .similar
@@ -98,7 +98,7 @@ struct RadioView: View {
             .audiaScreenBackground()
             .toolbar(.hidden, for: .navigationBar)
             .detailRouteDestinations()
-            .onChange(of: pendingRoute) { _, route in
+            .onChange(of: pendingRoute) { route in
                 if let route {
                     router.podcastsPath.append(route)
                     pendingRoute = nil
@@ -205,7 +205,7 @@ struct RadioView: View {
                 }
             }
             .pickerStyle(.segmented)
-            .onChange(of: selectedStyle) { _, newValue in
+            .onChange(of: selectedStyle) { newValue in
                 Haptics.selection()
                 settings.lastRadioStyle = newValue
             }
@@ -264,7 +264,7 @@ struct RadioView: View {
     }
 
     private var emptySeedView: some View {
-        ContentUnavailableView(
+        AudiaUnavailableView(
             "No Radio Seeds Yet",
             systemImage: "dot.radiowaves.left.and.right",
             description: Text("Play or like a few songs to build personalized radio stations.")

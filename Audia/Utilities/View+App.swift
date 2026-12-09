@@ -36,13 +36,85 @@ extension View {
             .font(.satoshi(.body))
     }
 
-    /// Uses native iOS 26 Liquid Glass sheet background on iOS 26+, falling back to ultraThinMaterial.
+    /// Uses native iOS 26 Liquid Glass sheet background on iOS 26+, falling back to ultraThinMaterial on iOS 16.4+.
     @ViewBuilder
     func audiaSheetBackground() -> some View {
         if #available(iOS 26.0, *) {
             self
-        } else {
+        } else if #available(iOS 16.4, *) {
             self.presentationBackground(.ultraThinMaterial)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func audiaScrollContentTopMargin(_ length: CGFloat) -> some View {
+        if #available(iOS 17.0, *) {
+            self.contentMargins(.top, length, for: .scrollContent)
+        } else {
+            self.safeAreaInset(edge: .top, spacing: 0) {
+                Color.clear.frame(height: length)
+            }
+        }
+    }
+
+    @ViewBuilder
+    func audiaNavigationClearBackground() -> some View {
+        if #available(iOS 18.0, *) {
+            self.containerBackground(.clear, for: .navigation)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func audiaScrollClipDisabled() -> some View {
+        if #available(iOS 17.0, *) {
+            self.scrollClipDisabled()
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func audiaVerticalContainerRelativeFrame() -> some View {
+        if #available(iOS 17.0, *) {
+            self.containerRelativeFrame(.vertical)
+        } else {
+            self.frame(minHeight: 380)
+        }
+    }
+
+    @ViewBuilder
+    func audiaSymbolReplaceTransition() -> some View {
+        if #available(iOS 17.0, *) {
+            self.contentTransition(.symbolEffect(.replace))
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func audiaOnScrollFadeProgress(
+        start: CGFloat,
+        distance: CGFloat,
+        steps: CGFloat = 40,
+        onChange: @escaping (CGFloat) -> Void
+    ) -> some View {
+        if #available(iOS 18.0, *) {
+            self.onScrollGeometryChange(
+                for: CGFloat.self,
+                of: {
+                    let raw = min(max(($0.contentOffset.y - start) / distance, 0), 1)
+                    return (raw * steps).rounded() / steps
+                },
+                action: { _, newProgress in
+                    onChange(newProgress)
+                }
+            )
+        } else {
+            self
         }
     }
 
@@ -309,5 +381,66 @@ struct AudiaBottomFadeScrim: View {
         )
         .frame(height: height)
         .allowsHitTesting(false)
+    }
+}
+
+/// Cross-version wrapper around `ContentUnavailableView` (iOS 17+) with an iOS 16 fallback.
+struct AudiaUnavailableView<LabelContent: View, DescriptionContent: View>: View {
+    private let labelBuilder: () -> LabelContent
+    private let descriptionBuilder: () -> DescriptionContent
+
+    init(
+        @ViewBuilder label: @escaping () -> LabelContent,
+        @ViewBuilder description: @escaping () -> DescriptionContent
+    ) {
+        self.labelBuilder = label
+        self.descriptionBuilder = description
+    }
+
+    var body: some View {
+        if #available(iOS 17.0, *) {
+            ContentUnavailableView {
+                labelBuilder()
+            } description: {
+                descriptionBuilder()
+            }
+        } else {
+            VStack(spacing: 12) {
+                labelBuilder()
+                    .labelStyle(AudiaUnavailableLabelStyle())
+                descriptionBuilder()
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+extension AudiaUnavailableView where LabelContent == Label<Text, Image>, DescriptionContent == Text {
+    init(_ titleKey: LocalizedStringKey, systemImage: String, description: Text) {
+        self.labelBuilder = { Label(titleKey, systemImage: systemImage) }
+        self.descriptionBuilder = { description }
+    }
+
+    init(_ title: String, systemImage: String, description: Text) {
+        self.labelBuilder = { Label(title, systemImage: systemImage) }
+        self.descriptionBuilder = { description }
+    }
+}
+
+private struct AudiaUnavailableLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(spacing: 10) {
+            configuration.icon
+                .font(.system(size: 40))
+                .foregroundStyle(.secondary)
+            configuration.title
+                .font(.headline.weight(.bold))
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.center)
+        }
     }
 }

@@ -6,10 +6,10 @@
 import SwiftUI
 
 struct PodcastsView: View {
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     @ObservedObject private var router = AppRouter.shared
     @ObservedObject private var downloadManager = DownloadManager.shared
-    @State private var viewModel = PodcastsViewModel()
+    @StateObject private var viewModel = PodcastsViewModel()
     @FocusState private var searchFocused: Bool
 
     private var effectiveAccent: Color {
@@ -126,7 +126,7 @@ struct PodcastsView: View {
                     }
                 } else if let error = viewModel.searchError {
                     VStack(spacing: 12) {
-                        ContentUnavailableView(
+                        AudiaUnavailableView(
                             "Search failed",
                             systemImage: "wifi.slash",
                             description: Text(error.localizedDescription)
@@ -138,7 +138,7 @@ struct PodcastsView: View {
                         .foregroundStyle(effectiveAccent)
                     }
                 } else if viewModel.searchShows.isEmpty && viewModel.searchEpisodes.isEmpty {
-                    ContentUnavailableView(
+                    AudiaUnavailableView(
                         "No podcasts found",
                         systemImage: "mic.slash",
                         description: Text("Try searching for another show or topic.")
@@ -381,7 +381,7 @@ struct PodcastsView: View {
 
     private func errorView(_ error: Error) -> some View {
         VStack(spacing: 14) {
-            ContentUnavailableView(
+            AudiaUnavailableView(
                 "Couldn't load podcasts",
                 systemImage: "mic.slash",
                 description: Text(error.localizedDescription)
@@ -525,7 +525,7 @@ private struct PodcastFeedEpisodeRow: View {
     let onOpenShow: (String) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var podcastPlayer = PodcastPlayerController.shared
+    @ObservedObject private var podcastPlayer = PodcastPlayerController.shared
 
     private var isCurrentEpisode: Bool {
         podcastPlayer.currentEpisode?.videoId == item.episode.videoId

@@ -17,7 +17,7 @@ struct PlayerMenuSheet: View {
     var onCollapseRequest: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.settingsStore) private var settings
+    @EnvironmentObject private var settings: SettingsStore
 
     enum Destination: Hashable {
         case equalizer
@@ -480,7 +480,7 @@ struct AddSongToPlaylistSheet: View {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if playlists.isEmpty {
-                    ContentUnavailableView(
+                    AudiaUnavailableView(
                         "No Playlists",
                         systemImage: "music.note.list",
                         description: Text("Create one below to start collecting songs.")

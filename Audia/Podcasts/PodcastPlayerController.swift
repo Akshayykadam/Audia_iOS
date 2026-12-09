@@ -8,7 +8,6 @@ import Combine
 import Foundation
 import MediaPlayer
 import Nuke
-import Observation
 import UIKit
 
 /// Dedicated episode item played exclusively by `PodcastPlayerController`.
@@ -69,8 +68,7 @@ struct PodcastPlaybackEpisode: Identifiable, Hashable {
 /// Completely standalone podcast audio player (separate mpv instance, queue, speed, skip ±15s/30s,
 /// sleep timer, and Now Playing routing) that never mutates the Music `PlayerController` or `NowPlaying`.
 @MainActor
-@Observable
-final class PodcastPlayerController {
+final class PodcastPlayerController: ObservableObject {
     static let shared = PodcastPlayerController()
 
     static let availableSpeeds: [Double] = [0.8, 1.0, 1.2, 1.5, 1.75, 2.0]
@@ -99,21 +97,21 @@ final class PodcastPlayerController {
 
     // MARK: - Observable Playback State
 
-    var currentEpisode: PodcastPlaybackEpisode?
-    var queue: [PodcastPlaybackEpisode] = []
-    var currentIndex: Int = 0
-    var isPlaying: Bool = false
-    var isLoading: Bool = false
-    var currentTime: TimeInterval = 0
-    var duration: TimeInterval = 0
-    var playbackSpeed: Double = 1.0
-    var sleepTimerOption: SleepTimerOption = .off
-    var sleepTimerRemaining: TimeInterval? = nil
-    var errorMessage: String? = nil
+    @Published var currentEpisode: PodcastPlaybackEpisode?
+    @Published var queue: [PodcastPlaybackEpisode] = []
+    @Published var currentIndex: Int = 0
+    @Published var isPlaying: Bool = false
+    @Published var isLoading: Bool = false
+    @Published var currentTime: TimeInterval = 0
+    @Published var duration: TimeInterval = 0
+    @Published var playbackSpeed: Double = 1.0
+    @Published var sleepTimerOption: SleepTimerOption = .off
+    @Published var sleepTimerRemaining: TimeInterval? = nil
+    @Published var errorMessage: String? = nil
 
     /// True when Podcast playback owns audio output / Lock Screen Now Playing.
-    var isActiveAudioSession: Bool = false
-    var isFullPlayerPresented: Bool = false
+    @Published var isActiveAudioSession: Bool = false
+    @Published var isFullPlayerPresented: Bool = false
 
     var progress: Double {
         guard duration > 0 else { return 0 }
@@ -141,7 +139,7 @@ final class PodcastPlayerController {
 
     // MARK: - Private Audio Engine & Timers
 
-    @ObservationIgnored private var _audioEngine: NativeAudioEngine?
+    private var _audioEngine: NativeAudioEngine?
     private var audioEngine: NativeAudioEngine {
         if let _audioEngine { return _audioEngine }
         let engine = makeAudioEngine()

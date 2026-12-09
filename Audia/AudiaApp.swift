@@ -3,6 +3,7 @@
 //  Audia
 //
 
+import Combine
 import Nuke
 import SwiftUI
 
@@ -32,7 +33,8 @@ struct AudiaApp: App {
     #if canImport(UIKit)
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     #endif
-    @State private var settings = SettingsStore.shared
+    @StateObject private var settings = SettingsStore.shared
+    private static var playbackSettingsCancellable: AnyCancellable?
 
     init() {
         SatoshiFontLoader.registerFonts()
@@ -134,23 +136,21 @@ struct AudiaApp: App {
     /// Re-applies mpv playback settings whenever the user changes the
     /// equalizer or the audio filters from any screen.
     private func observePlaybackSettings() {
-        func register() {
-            withObservationTracking {
-                let settings = SettingsStore.shared
-                _ = settings.equalizerEnabled
-                _ = settings.equalizerGains
-                _ = settings.equalizerPreampDb
-                _ = settings.spatialAudioMode
-                _ = settings.audioNormalization
-                _ = settings.gaplessPlayback
-            } onChange: {
-                Task { @MainActor in
-                    PlayerController.shared.applyPlaybackSettings()
-                    register()
-                }
+        let settings = SettingsStore.shared
+        Self.playbackSettingsCancellable = Publishers.MergeMany(
+            settings.$equalizerEnabled.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            settings.$equalizerGains.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            settings.$equalizerPreampDb.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            settings.$spatialAudioMode.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            settings.$audioNormalization.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            settings.$gaplessPlayback.dropFirst().map { _ in () }.eraseToAnyPublisher()
+        )
+        .receive(on: DispatchQueue.main)
+        .sink {
+            Task { @MainActor in
+                PlayerController.shared.applyPlaybackSettings()
             }
         }
-        register()
     }
 
     var body: some Scene {
@@ -159,7 +159,7 @@ struct AudiaApp: App {
                 .font(.satoshi(.body))
                 .preferredColorScheme(settings.preferredColorScheme)
                 .tint(settings.accentName == AccentPreset.all.first?.name ? AudiaTheme.primary : settings.effectiveAccentColor)
-                .environment(settings)
+                .environmentObject(settings)
                 .environment(\.downloadManager, DownloadManager.shared)
                 .onOpenURL { url in
                     DeepLinkHandler.handle(url: url)

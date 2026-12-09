@@ -6,7 +6,7 @@
 import SwiftUI
 
 struct DownloadsView: View {
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ObservedObject private var downloadManager = DownloadManager.shared
@@ -59,7 +59,7 @@ struct DownloadsView: View {
             }
             songs = tracks.map { SongItem(entity: $0) }
         }
-        .onChange(of: downloadManager.tracks) { _, _ in
+        .onChange(of: downloadManager.tracks) { _ in
             Task {
                 podcastFilter = await DatabaseService.shared.fetchPodcastFilterSnapshot()
                 songs = tracks.map { SongItem(entity: $0) }
@@ -69,7 +69,7 @@ struct DownloadsView: View {
     }
 
     private var emptyView: some View {
-        ContentUnavailableView {
+        AudiaUnavailableView {
             Label("No Downloads Yet", systemImage: "arrow.down.circle")
         } description: {
             Text("Save songs for offline listening from the player menu, or enable auto-download when you like a track.")
@@ -120,18 +120,11 @@ struct DownloadsView: View {
         .refreshable { await downloadManager.reload() }
         .scrollDisabled(!downloadManager.isLoaded)
         .miniPlayerTracksScroll()
-        .onScrollGeometryChange(
-            for: CGFloat.self,
-            of: {
-                let raw = min(max(($0.contentOffset.y - Self.barFadeStart) / Self.barFadeDistance, 0), 1)
-                return (raw * 40).rounded() / 40
-            },
-            action: { _, newProgress in
-                if barProgress != newProgress {
-                    barProgress = newProgress
-                }
+        .audiaOnScrollFadeProgress(start: Self.barFadeStart, distance: Self.barFadeDistance, steps: 40) { newProgress in
+            if barProgress != newProgress {
+                barProgress = newProgress
             }
-        )
+        }
         .ignoresSafeArea(edges: .top)
     }
 

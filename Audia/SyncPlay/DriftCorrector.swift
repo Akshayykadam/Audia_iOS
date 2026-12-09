@@ -6,7 +6,6 @@
 import AVFoundation
 import Combine
 import Foundation
-import Observation
 
 struct DriftStatus: Equatable, Sendable {
     var isInSync: Bool = true
@@ -15,11 +14,10 @@ struct DriftStatus: Equatable, Sendable {
     var isMacroSeeking: Bool = false
 }
 
-@Observable
 @MainActor
-final class DriftCorrector {
+final class DriftCorrector: ObservableObject {
     private let timeSyncEngine: TimeSyncEngine
-    private(set) var driftStatus = DriftStatus()
+    @Published private(set) var driftStatus = DriftStatus()
 
     private static let tightSyncToleranceMs: Int64 = 55
     private static let enterCorrectionThresholdMs: Int64 = 80

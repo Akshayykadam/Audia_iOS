@@ -3,18 +3,18 @@
 //  Audia
 //
 
+import Combine
 import SwiftUI
 
 // MARK: - View Model
 
 @MainActor
-@Observable
-final class AlbumDetailViewModel {
+final class AlbumDetailViewModel: ObservableObject {
     let browseId: String
-    var album: AlbumDetailInfo?
-    var isLoading = true
-    var error: Error?
-    var isSaved = false
+    @Published var album: AlbumDetailInfo?
+    @Published var isLoading = true
+    @Published var error: Error?
+    @Published var isSaved = false
 
     private let innerTube = InnerTubeClient.audiaShared
 
@@ -248,7 +248,7 @@ extension AlbumDetailViewModel {
 
 struct AlbumDetailView: View {
     let browseId: String
-    @State private var viewModel: AlbumDetailViewModel
+    @StateObject private var viewModel: AlbumDetailViewModel
     @State private var pendingRoute: DetailRoute?
     @State private var showMoreSheet = false
 
@@ -256,7 +256,7 @@ struct AlbumDetailView: View {
 
     init(browseId: String) {
         self.browseId = browseId
-        _viewModel = State(initialValue: AlbumDetailViewModel(browseId: browseId))
+        _viewModel = StateObject(wrappedValue: AlbumDetailViewModel(browseId: browseId))
     }
 
     var body: some View {

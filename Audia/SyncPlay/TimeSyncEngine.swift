@@ -3,15 +3,14 @@
 //  Audia
 //
 
+import Combine
 import Foundation
-import Observation
 
-@Observable
 @MainActor
-final class TimeSyncEngine {
-    private(set) var clockOffsetMs: Int64 = 0
-    private(set) var roundTripTimeMs: Int64 = 0
-    private(set) var isCalibrated: Bool = false
+final class TimeSyncEngine: ObservableObject {
+    @Published private(set) var clockOffsetMs: Int64 = 0
+    @Published private(set) var roundTripTimeMs: Int64 = 0
+    @Published private(set) var isCalibrated: Bool = false
 
     private var samples: [(offset: Int64, rtt: Int64)] = []
     private let maxSamples = 16

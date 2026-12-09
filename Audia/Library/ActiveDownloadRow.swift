@@ -6,7 +6,7 @@
 import SwiftUI
 
 struct ActiveDownloadRow: View {
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings: SettingsStore
     let videoId: String
     let progress: Double
 

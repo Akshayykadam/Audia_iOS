@@ -39,7 +39,7 @@ struct HorizontalSection<Content: View, Trailing: View>: View {
                 trailing()
                     .padding(.trailing, DesignTokens.screenHPadding)
             }
-            if snapScroll {
+            if #available(iOS 17.0, *), snapScroll {
                 ScrollView(.horizontal, showsIndicators: false) {
                     content()
                         .scrollTargetLayout()
