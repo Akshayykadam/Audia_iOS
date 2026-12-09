@@ -61,7 +61,7 @@ final class HomeViewModel: ObservableObject {
             let settings = SettingsStore.shared
             async let pf = DatabaseService.shared.fetchPodcastFilterSnapshot()
             async let qp: HomeSection = settings.showQuickPicks
-                ? await personalization.buildQuickPicks(limit: max(settings.topListsLength, 16))
+                ? await personalization.buildQuickPicks(limit: max(settings.topListsLength, 28))
                 : .quickPicks(items: [])
             async let kl: HomeSection = await personalization.buildKeepListening()
             let (pfResult, qpResult, klResult) = await (pf, qp, kl)
@@ -154,7 +154,7 @@ final class HomeViewModel: ObservableObject {
         let settings = SettingsStore.shared
         async let pf = DatabaseService.shared.fetchPodcastFilterSnapshot()
         async let qp: HomeSection = settings.showQuickPicks
-            ? personalization.buildQuickPicks(limit: max(settings.topListsLength, 16))
+            ? personalization.buildQuickPicks(limit: max(settings.topListsLength, 28))
             : .quickPicks(items: [])
         async let kl: HomeSection = personalization.buildKeepListening()
 
@@ -332,7 +332,7 @@ final class HomeViewModel: ObservableObject {
             sectionWeight(a) > sectionWeight(b)
         }
 
-        // Always ensure Quick Picks is at the start on Home and has a full grid of songs (at least 16 songs)
+        // Always ensure Quick Picks is at the start on Home and has a full grid of songs (at least 28 songs for 4x7)
         guard isHomeChipActive, SettingsStore.shared.showQuickPicks else {
             return ordered
         }
@@ -345,7 +345,7 @@ final class HomeViewModel: ObservableObject {
             }
         }
 
-        let targetCount = max(SettingsStore.shared.topListsLength, 16)
+        let targetCount = max(SettingsStore.shared.topListsLength, 28)
         if qpItems.count < targetCount {
             var seenIds = Set<String>()
             for item in qpItems {

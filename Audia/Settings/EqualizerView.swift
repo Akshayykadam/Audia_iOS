@@ -8,13 +8,13 @@
 import AVFAudio
 import SwiftUI
 
-/// A 10-band interactive equalizer with smooth spline curve, live dB tooltip,
-/// dropdown preset picker (built-in + custom saved presets), preamp slider,
-/// and per-output route profiles.
+/// Minimal 10-band interactive equalizer with preset picker, smooth spline curve,
+/// tone/preamp sliders, spatial sound, and per-output profiles.
 struct EqualizerView: View {
     var isSheet: Bool = false
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var settings: SettingsStore
     @State private var dragIndex: Int?
     @State private var showSavePresetPrompt = false
@@ -89,8 +89,8 @@ struct EqualizerView: View {
             .accessibilityLabel("Reset Equalizer")
         }
         .padding(.horizontal, 16)
-        .padding(.top, isSheet ? 16 : 8)
-        .padding(.bottom, 8)
+        .padding(.top, isSheet ? 14 : 8)
+        .padding(.bottom, 6)
         .background(alignment: .top) {
             if !isSheet {
                 AudiaTopFadeScrim()
@@ -100,36 +100,21 @@ struct EqualizerView: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            if isSheet {
-                ScrollView {
-                    VStack(spacing: 12) {
-                        presetDropdownRow()
-                            .padding(.horizontal, 16)
+            VStack(spacing: 12) {
+                presetRow
+                    .padding(.horizontal, 16)
 
-                        equalizerCard()
-                            .padding(.horizontal, 16)
-                    }
-                    .padding(.top, 4)
-                    .padding(.bottom, 12)
+                equalizerCard
+                    .padding(.horizontal, 16)
+
+                ScrollView(showsIndicators: false) {
+                    controlsSection
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, isSheet ? 18 : 0)
+                        .modifier(ConditionalBottomClearance(enabled: !isSheet))
                 }
-                .audiaScrollContentTopMargin(68)
-            } else {
-                ScrollView {
-                    VStack(spacing: 16) {
-                        presetDropdownRow()
-                            .padding(.horizontal, 16)
-
-                        equalizerCard()
-                            .padding(.horizontal, 16)
-
-                        controlsCard()
-                            .padding(.horizontal, 16)
-                    }
-                    .padding(.top, 6)
-                    .appBottomClearance()
-                }
-                .audiaScrollContentTopMargin(56)
             }
+            .padding(.top, isSheet ? 64 : 58)
 
             customTopBar
         }
@@ -157,9 +142,9 @@ struct EqualizerView: View {
         }
     }
 
-    // MARK: - Dropdown Preset Picker
+    // MARK: - Preset Picker
 
-    private func presetDropdownRow() -> some View {
+    private var presetRow: some View {
         HStack(spacing: 10) {
             Menu {
                 Section("Built-in") {
@@ -221,7 +206,7 @@ struct EqualizerView: View {
                         .lineLimit(1)
                     Spacer()
                     Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(AudiaTheme.textSecondary)
                 }
                 .padding(.horizontal, 14)
@@ -240,7 +225,7 @@ struct EqualizerView: View {
                         Image(systemName: "plus")
                             .font(.satoshi(size: 13, weight: .bold))
                         Text("Save")
-                            .font(.satoshi(size: 14, weight: .semibold))
+                            .font(.satoshi(size: 13.5, weight: .semibold))
                     }
                     .foregroundStyle(AudiaTheme.textPrimary)
                     .padding(.horizontal, 14)
@@ -269,22 +254,24 @@ struct EqualizerView: View {
 
     private func selectPreset(_ preset: EqualizerPreset) {
         Haptics.selection()
-        settings.equalizerGains = preset.gains
-        settings.equalizerPresetID = preset.id
-        if !settings.equalizerEnabled && preset.id != "flat" {
-            settings.equalizerEnabled = true
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.84)) {
+            settings.equalizerGains = preset.gains
+            settings.equalizerPresetID = preset.id
+            if !settings.equalizerEnabled && preset.id != "flat" {
+                settings.equalizerEnabled = true
+            }
         }
         settings.saveCurrentEqualizerProfileIfNeeded()
         PlayerController.shared.applyPlaybackSettings()
     }
 
-    // MARK: - Graph Card
+    // MARK: - Equalizer Card
 
-    private func equalizerCard() -> some View {
-        VStack(spacing: isSheet ? 8 : 12) {
+    private var equalizerCard: some View {
+        VStack(spacing: 10) {
             HStack {
                 Text(LocalizedStringKey(settings.equalizerEnabled ? "Equalizer On" : "Equalizer Off"))
-                    .font(.satoshi(.subheadline, weight: .semibold))
+                    .font(.satoshi(size: 15, weight: .semibold))
                     .foregroundStyle(AudiaTheme.textPrimary)
                 Spacer()
                 Toggle("", isOn: $settings.equalizerEnabled)
@@ -298,15 +285,14 @@ struct EqualizerView: View {
                 isEnabled: settings.equalizerEnabled,
                 activeDrag: $dragIndex
             )
-            .frame(height: isSheet ? 160 : 250)
+            .frame(height: isSheet ? 148 : 168)
             .opacity(settings.equalizerEnabled ? 1.0 : 0.42)
             .animation(.easeInOut(duration: 0.2), value: settings.equalizerEnabled)
 
-            // Frequency labels aligned with the 10 bands
             HStack(spacing: 0) {
                 ForEach(Array(equalizerFrequencyLabels.enumerated()), id: \.offset) { index, label in
                     Text(label)
-                        .font(.satoshi(size: 10, weight: dragIndex == index ? .bold : .medium))
+                        .font(.satoshi(size: 10.5, weight: dragIndex == index ? .bold : .medium))
                         .foregroundStyle(dragIndex == index ? effectiveAccent : AudiaTheme.textSecondary)
                         .frame(maxWidth: .infinity)
                 }
@@ -314,22 +300,19 @@ struct EqualizerView: View {
             .padding(.horizontal, 4)
 
             HStack {
-                Text("\(Int(equalizerMinGain)) dB")
+                Text("-12 dB")
                 Spacer()
                 Text("0 dB")
                 Spacer()
-                Text("+\(Int(equalizerMaxGain)) dB")
+                Text("+12 dB")
             }
-            .font(.satoshi(.caption2))
+            .font(.satoshi(size: 10.5, weight: .medium))
             .foregroundStyle(AudiaTheme.textMuted)
         }
-        .padding(isSheet ? 10 : 16)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .background {
-            if !isSheet {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color.clear)
-                    .audiaGlassCard(cornerRadius: 18)
-            }
+            cardBackground(cornerRadius: 18)
         }
         .onChange(of: settings.equalizerEnabled) { _ in
             Haptics.light()
@@ -337,7 +320,153 @@ struct EqualizerView: View {
         }
     }
 
-    // MARK: - Boost & Device Profile Controls
+    // MARK: - Controls
+
+    private var controlsSection: some View {
+        VStack(spacing: 12) {
+            // Bass, Treble & Volume Boost
+            VStack(spacing: 12) {
+                minimalSliderRow(
+                    title: "Bass",
+                    value: bassBinding(),
+                    range: -12...12,
+                    step: 1,
+                    format: { abs($0) < 0.25 ? "0 dB" : String(format: "%+.0f dB", $0) }
+                )
+
+                Divider().opacity(0.45)
+
+                minimalSliderRow(
+                    title: "Treble",
+                    value: trebleBinding(),
+                    range: -12...12,
+                    step: 1,
+                    format: { abs($0) < 0.25 ? "0 dB" : String(format: "%+.0f dB", $0) }
+                )
+
+                Divider().opacity(0.45)
+
+                minimalSliderRow(
+                    title: "Volume Boost",
+                    value: $settings.equalizerPreampDb,
+                    range: -12...12,
+                    step: 0.5,
+                    format: { abs($0) < 0.05 ? "0 dB" : String(format: "%+.1f dB", $0) }
+                )
+                .onChange(of: settings.equalizerPreampDb) { newVal in
+                    if abs(newVal) < 0.05 {
+                        Haptics.light()
+                    } else {
+                        Haptics.selection()
+                    }
+                    if !settings.equalizerEnabled && abs(newVal) > 0.05 {
+                        settings.equalizerEnabled = true
+                    }
+                    settings.saveCurrentEqualizerProfileIfNeeded()
+                    PlayerController.shared.applyPlaybackSettings()
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background {
+                cardBackground(cornerRadius: 18)
+            }
+
+            // Spatial Sound & Auto-Switch
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Spatial Sound")
+                        .font(.satoshi(size: 15, weight: .semibold))
+                        .foregroundStyle(AudiaTheme.textPrimary)
+
+                    Spacer()
+
+                    Menu {
+                        ForEach(SpatialAudioMode.allCases) { mode in
+                            Button {
+                                Haptics.selection()
+                                settings.spatialAudioMode = mode
+                                settings.saveCurrentEqualizerProfileIfNeeded()
+                                PlayerController.shared.applyPlaybackSettings()
+                            } label: {
+                                if settings.spatialAudioMode == mode {
+                                    Label(mode.displayName, systemImage: "checkmark")
+                                } else {
+                                    Text(mode.displayName)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(settings.spatialAudioMode.displayName)
+                                .font(.satoshi(size: 14, weight: .semibold))
+                                .foregroundStyle(settings.spatialAudioMode == .off ? AudiaTheme.textSecondary : effectiveAccent)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(AudiaTheme.textSecondary)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+
+                Divider()
+                    .opacity(0.45)
+                    .padding(.horizontal, 14)
+
+                HStack {
+                    Text("Auto-Switch by Device")
+                        .font(.satoshi(size: 15, weight: .semibold))
+                        .foregroundStyle(AudiaTheme.textPrimary)
+                        .lineLimit(1)
+
+                    Spacer()
+
+                    Toggle("", isOn: $settings.equalizerPerOutputEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.amoled)
+                        .onChange(of: settings.equalizerPerOutputEnabled) { enabled in
+                            Haptics.light()
+                            if enabled {
+                                settings.saveCurrentEqualizerProfileIfNeeded(for: currentRoute)
+                            }
+                        }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            }
+            .background {
+                cardBackground(cornerRadius: 18)
+            }
+        }
+    }
+
+    private func minimalSliderRow(
+        title: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        step: Double,
+        format: (Double) -> String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                    .font(.satoshi(size: 14.5, weight: .semibold))
+                    .foregroundStyle(AudiaTheme.textPrimary)
+                Spacer()
+                let isActive = abs(value.wrappedValue) >= 0.05
+                Text(format(value.wrappedValue))
+                    .font(.satoshi(size: 13, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(isActive ? effectiveAccent : AudiaTheme.textSecondary)
+            }
+
+            Slider(value: value, in: range, step: step)
+                .tint(effectiveAccent)
+        }
+    }
 
     private func bassBinding() -> Binding<Double> {
         Binding(
@@ -358,7 +487,7 @@ struct EqualizerView: View {
                 gains[0] = clamped
                 gains[1] = (clamped * 0.75).rounded()
                 gains[2] = (clamped * 0.25).rounded()
-                applyMacroBands(gains, settings: settings)
+                applyMacroBands(gains)
             }
         )
     }
@@ -383,12 +512,12 @@ struct EqualizerView: View {
                 gains[7] = (clamped * 0.60).rounded()
                 gains[8] = (clamped * 0.85).rounded()
                 gains[9] = clamped
-                applyMacroBands(gains, settings: settings)
+                applyMacroBands(gains)
             }
         )
     }
 
-    private func applyMacroBands(_ gains: [Double], settings: SettingsStore) {
+    private func applyMacroBands(_ gains: [Double]) {
         settings.equalizerGains = gains
         if !settings.equalizerEnabled {
             settings.equalizerEnabled = true
@@ -398,222 +527,59 @@ struct EqualizerView: View {
         PlayerController.shared.applyPlaybackSettings()
     }
 
-    private func macroSlider(
-        title: String,
-        value: Binding<Double>,
-        accentColor: Color
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(title)
-                    .font(.satoshi(size: 15, weight: .semibold))
-                    .foregroundStyle(AudiaTheme.textPrimary)
-                Spacer()
-                let rounded = value.wrappedValue
-                let text = abs(rounded) < 0.25 ? "0 dB" : String(format: "%+.0f dB", rounded)
-                Text(text)
-                    .font(.satoshi(size: 13, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(abs(rounded) >= 0.25 ? accentColor : AudiaTheme.textSecondary)
-            }
+    // MARK: - Styling Helpers
 
-            Slider(value: value, in: -12...12, step: 1)
-                .tint(accentColor)
-
-            SliderStepMarks(accentColor: accentColor, currentValue: value.wrappedValue)
-        }
-    }
-
-    private func controlsCard() -> some View {
-        VStack(spacing: isSheet ? 12 : 16) {
-            // Tone & Boost sliders card
-            VStack(spacing: 16) {
-                macroSlider(
-                    title: "Bass",
-                    value: bassBinding(),
-                    accentColor: effectiveAccent
-                )
-
-                macroSlider(
-                    title: "Treble",
-                    value: trebleBinding(),
-                    accentColor: effectiveAccent
-                )
-            }
-            .padding(isSheet ? 12 : 16)
-            .background {
-                if !isSheet {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Color.clear)
-                        .audiaGlassCard(cornerRadius: 18)
-                }
-            }
-
-            // Volume Boost (preamp) pill + external footer
-            VStack(alignment: .leading, spacing: 6) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Volume Boost")
-                            .font(.satoshi(size: 15, weight: .semibold))
-                            .foregroundStyle(AudiaTheme.textPrimary)
-                        Spacer()
-                        let preampText = abs(settings.equalizerPreampDb) < 0.05
-                            ? "0 dB"
-                            : String(format: "%+.1f dB", settings.equalizerPreampDb)
-                        Text(preampText)
-                            .font(.satoshi(size: 13, weight: .semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(abs(settings.equalizerPreampDb) > 0.05 ? effectiveAccent : AudiaTheme.textSecondary)
-                    }
-
-                    Slider(
-                        value: $settings.equalizerPreampDb,
-                        in: -12...12,
-                        step: 0.5
+    @ViewBuilder
+    private func cardBackground(cornerRadius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if isSheet {
+            shape
+                .fill(colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.04))
+                .overlay(
+                    shape.stroke(
+                        colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.07),
+                        lineWidth: 0.8
                     )
-                    .tint(effectiveAccent)
-                    .onChange(of: settings.equalizerPreampDb) { newVal in
-                        if abs(newVal) < 0.05 {
-                            Haptics.light()
-                        } else {
-                            Haptics.selection()
-                        }
-                        if !settings.equalizerEnabled && abs(newVal) > 0.05 {
-                            settings.equalizerEnabled = true
-                        }
-                        settings.saveCurrentEqualizerProfileIfNeeded()
-                        PlayerController.shared.applyPlaybackSettings()
-                    }
-
-                    SliderStepMarks(accentColor: effectiveAccent, currentValue: settings.equalizerPreampDb)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-                .background {
-                    if !isSheet {
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .fill(Color.clear)
-                            .audiaGlassCard(cornerRadius: 22)
-                    }
-                }
-
-                Text("Auto-headroom prevents clipping when boosting; adjust Volume Boost for overall loudness.")
-                    .font(.satoshi(size: 13, weight: .regular))
-                    .foregroundStyle(AudiaTheme.textSecondary)
-                    .padding(.horizontal, 14)
-            }
-
-            // Spatial Sound pill (dropdown) + external footer
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Spatial Sound")
-                        .font(.satoshi(size: 15, weight: .semibold))
-                        .foregroundStyle(AudiaTheme.textPrimary)
-
-                    Spacer()
-
-                    Menu {
-                        ForEach(SpatialAudioMode.allCases) { mode in
-                            Button {
-                                Haptics.selection()
-                                settings.spatialAudioMode = mode
-                                settings.saveCurrentEqualizerProfileIfNeeded()
-                                PlayerController.shared.applyPlaybackSettings()
-                            } label: {
-                                if settings.spatialAudioMode == mode {
-                                    Label(mode.displayName, systemImage: "checkmark")
-                                } else {
-                                    Text(mode.displayName)
-                                }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text(settings.spatialAudioMode.displayName)
-                                .font(.satoshi(size: 14, weight: .semibold))
-                                .foregroundStyle(settings.spatialAudioMode == .off ? AudiaTheme.textSecondary : effectiveAccent)
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(AudiaTheme.textSecondary)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .contentShape(Capsule())
-                        .audiaGlassCapsule()
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background {
-                    if !isSheet {
-                        Capsule()
-                            .fill(Color.clear)
-                            .audiaGlassCapsule(isInteractive: false)
-                    }
-                }
-
-                Text("Widens stereo and adds room depth for a 3D surround feel.")
-                    .font(.satoshi(size: 13, weight: .regular))
-                    .foregroundStyle(AudiaTheme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 14)
-            }
-
-            // Auto-Switch by Device pill + external footer
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Auto-Switch by Device")
-                        .font(.satoshi(size: 15, weight: .semibold))
-                        .foregroundStyle(AudiaTheme.textPrimary)
-                        .lineLimit(1)
-
-                    Spacer()
-
-                    Toggle("", isOn: $settings.equalizerPerOutputEnabled)
-                        .labelsHidden()
-                        .toggleStyle(.amoled)
-                        .onChange(of: settings.equalizerPerOutputEnabled) { enabled in
-                            Haptics.light()
-                            if enabled {
-                                settings.saveCurrentEqualizerProfileIfNeeded(for: currentRoute)
-                            }
-                        }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background {
-                    if !isSheet {
-                        Capsule()
-                            .fill(Color.clear)
-                            .audiaGlassCapsule(isInteractive: false)
-                    }
-                }
-
-                Text("Remember a separate sound for Bluetooth, headphones, and speaker.")
-                    .font(.satoshi(size: 13, weight: .regular))
-                    .foregroundStyle(AudiaTheme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 14)
-            }
+                )
+        } else {
+            shape
+                .fill(Color.clear)
+                .audiaGlassCard(cornerRadius: cornerRadius)
         }
     }
 }
 
-/// Smooth spline interactive band graph with live floating dB tooltip and 0 dB snap haptic.
+private struct ConditionalBottomClearance: ViewModifier {
+    let enabled: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.appBottomClearance()
+        } else {
+            content
+        }
+    }
+}
+
+/// Minimal smooth-spline interactive band graph with live floating dB tooltip.
 private struct EqualizerGraph: View {
     @Binding var gains: [Double]
     let accentColor: Color
     let isEnabled: Bool
     @Binding var activeDrag: Int?
 
+    @Environment(\.colorScheme) private var colorScheme
+
     private let horizontalInset: CGFloat = 14
-    private let verticalInset: CGFloat = 22
+    private let verticalInset: CGFloat = 18
 
     var body: some View {
         GeometryReader { geo in
             let size = geo.size
-            let drawWidth = size.width - horizontalInset * 2
-            let drawHeight = size.height - verticalInset * 2
+            let drawWidth = max(1, size.width - horizontalInset * 2)
+            let drawHeight = max(1, size.height - verticalInset * 2)
+            let zeroY = verticalInset + drawHeight * 0.5
             let points = gains.enumerated().map { index, gain -> CGPoint in
                 let x = horizontalInset + drawWidth * CGFloat(index) / CGFloat(max(1, gains.count - 1))
                 let normalized = (gain - equalizerMinGain) / (equalizerMaxGain - equalizerMinGain)
@@ -622,15 +588,19 @@ private struct EqualizerGraph: View {
             }
 
             ZStack {
-                graphGrid(size: size)
+                graphGrid(size: size, drawWidth: drawWidth, drawHeight: drawHeight, zeroY: zeroY)
 
                 if points.count >= 2 {
                     let minY = verticalInset
                     let maxY = verticalInset + drawHeight
-                    fillPath(points, minY: minY, maxY: maxY)
+                    zeroAnchoredFillPath(points, minY: minY, maxY: maxY, zeroY: zeroY)
                         .fill(
                             LinearGradient(
-                                colors: [accentColor.opacity(0.24), accentColor.opacity(0.02)],
+                                stops: [
+                                    .init(color: accentColor.opacity(0.20), location: 0.0),
+                                    .init(color: accentColor.opacity(0.03), location: 0.5),
+                                    .init(color: accentColor.opacity(0.16), location: 1.0)
+                                ],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
@@ -638,27 +608,22 @@ private struct EqualizerGraph: View {
 
                     splinePath(points, minY: minY, maxY: maxY)
                         .stroke(
-                            LinearGradient(
-                                colors: [accentColor, accentColor.opacity(0.65)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            style: StrokeStyle(lineWidth: 2.75, lineCap: .round, lineJoin: .round)
+                            accentColor.opacity(isEnabled ? 0.92 : 0.60),
+                            style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round)
                         )
                 }
 
                 ForEach(Array(points.enumerated()), id: \.offset) { index, point in
                     let isActive = activeDrag == index
                     Circle()
-                        .fill(.white)
-                        .frame(width: isActive ? 18 : 14, height: isActive ? 18 : 14)
+                        .fill(colorScheme == .dark ? Color(white: 0.14) : .white)
+                        .frame(width: isActive ? 17 : 13, height: isActive ? 17 : 13)
                         .overlay(Circle().stroke(accentColor, lineWidth: isActive ? 3 : 2))
-                        .shadow(color: .black.opacity(0.28), radius: isActive ? 4 : 2, y: 1)
+                        .shadow(color: .black.opacity(0.18), radius: isActive ? 4 : 2, y: 1)
                         .position(point)
-                        .animation(.spring(response: 0.2, dampingFraction: 0.7), value: isActive)
+                        .animation(.spring(response: 0.2, dampingFraction: 0.72), value: isActive)
                 }
 
-                // Live floating dB + Hz tooltip while dragging
                 if let dragIdx = activeDrag,
                    points.indices.contains(dragIdx),
                    gains.indices.contains(dragIdx),
@@ -667,10 +632,11 @@ private struct EqualizerGraph: View {
                     let g = Int(gains[dragIdx].rounded())
                     let freq = equalizerFrequencyLabels[dragIdx]
                     let clampedX = min(max(pt.x, 48), size.width - 48)
-                    let tooltipY = pt.y > 46 ? pt.y - 28 : pt.y + 28
+                    let tooltipY = pt.y > 42 ? pt.y - 26 : pt.y + 26
 
-                    Text("\(g >= 0 ? "+" : "")\(g) dB · \(freq) Hz")
+                    Text("\(g > 0 ? "+" : "")\(g) dB · \(freq) Hz")
                         .font(.satoshi(size: 11, weight: .bold))
+                        .monospacedDigit()
                         .foregroundStyle(AudiaTheme.textPrimary)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
@@ -682,8 +648,8 @@ private struct EqualizerGraph: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
-                        let index = bandIndex(for: value.location, size: size)
-                        let gain = gain(for: value.location, size: size)
+                        let index = bandIndex(for: value.location, drawWidth: drawWidth)
+                        let gain = gain(for: value.location, drawHeight: drawHeight)
                         activeDrag = index
                         setGain(gain, at: index)
                     }
@@ -696,19 +662,8 @@ private struct EqualizerGraph: View {
 
     // MARK: - Drawing helpers
 
-    private func graphGrid(size: CGSize) -> some View {
+    private func graphGrid(size: CGSize, drawWidth: CGFloat, drawHeight: CGFloat, zeroY: CGFloat) -> some View {
         Canvas { context, _ in
-            let drawWidth = size.width - horizontalInset * 2
-            let drawHeight = size.height - verticalInset * 2
-            var path = Path()
-            path.move(to: CGPoint(x: horizontalInset, y: verticalInset))
-            path.addLine(to: CGPoint(x: horizontalInset + drawWidth, y: verticalInset))
-            path.addLine(to: CGPoint(x: horizontalInset + drawWidth, y: verticalInset + drawHeight))
-            path.addLine(to: CGPoint(x: horizontalInset, y: verticalInset + drawHeight))
-            path.closeSubpath()
-            context.stroke(path, with: .color(.secondary.opacity(0.15)), lineWidth: 1)
-
-            // Vertical band guide lines
             for i in 0..<max(1, gains.count) {
                 let x = horizontalInset + drawWidth * CGFloat(i) / CGFloat(max(1, gains.count - 1))
                 var v = Path()
@@ -716,22 +671,19 @@ private struct EqualizerGraph: View {
                 v.addLine(to: CGPoint(x: x, y: verticalInset + drawHeight))
                 context.stroke(v, with: .color(.secondary.opacity(0.08)), lineWidth: 1)
             }
+
+            var zeroLine = Path()
+            zeroLine.move(to: CGPoint(x: horizontalInset, y: zeroY))
+            zeroLine.addLine(to: CGPoint(x: horizontalInset + drawWidth, y: zeroY))
+            context.stroke(
+                zeroLine,
+                with: .color(.secondary.opacity(0.28)),
+                style: StrokeStyle(lineWidth: 1, dash: [4, 4])
+            )
         }
-        .overlay {
-            GeometryReader { geo in
-                let drawWidth = geo.size.width - horizontalInset * 2
-                let drawHeight = geo.size.height - verticalInset * 2
-                let zeroY = verticalInset + drawHeight * (1 - (0 - equalizerMinGain) / (equalizerMaxGain - equalizerMinGain))
-                Path { p in
-                    p.move(to: CGPoint(x: horizontalInset, y: zeroY))
-                    p.addLine(to: CGPoint(x: horizontalInset + drawWidth, y: zeroY))
-                }
-                .stroke(.secondary.opacity(0.32), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-            }
-        }
+        .allowsHitTesting(false)
     }
 
-    /// Catmull-Rom smooth cubic spline through all band control points, clamped inside the graph bounds.
     private func splinePath(_ points: [CGPoint], minY: CGFloat, maxY: CGFloat) -> Path {
         var path = Path()
         guard points.count >= 2 else { return path }
@@ -756,11 +708,11 @@ private struct EqualizerGraph: View {
         return path
     }
 
-    private func fillPath(_ points: [CGPoint], minY: CGFloat, maxY: CGFloat) -> Path {
+    private func zeroAnchoredFillPath(_ points: [CGPoint], minY: CGFloat, maxY: CGFloat, zeroY: CGFloat) -> Path {
         var path = splinePath(points, minY: minY, maxY: maxY)
         if let last = points.last, let first = points.first {
-            path.addLine(to: CGPoint(x: last.x, y: maxY))
-            path.addLine(to: CGPoint(x: first.x, y: maxY))
+            path.addLine(to: CGPoint(x: last.x, y: zeroY))
+            path.addLine(to: CGPoint(x: first.x, y: zeroY))
             path.closeSubpath()
         }
         return path
@@ -768,15 +720,13 @@ private struct EqualizerGraph: View {
 
     // MARK: - Hit testing
 
-    private func bandIndex(for location: CGPoint, size: CGSize) -> Int {
-        let drawWidth = size.width - horizontalInset * 2
+    private func bandIndex(for location: CGPoint, drawWidth: CGFloat) -> Int {
         let x = max(0, min(1, (location.x - horizontalInset) / drawWidth))
         let raw = x * CGFloat(gains.count - 1)
         return min(max(0, Int(raw.rounded())), gains.count - 1)
     }
 
-    private func gain(for location: CGPoint, size: CGSize) -> Double {
-        let drawHeight = size.height - verticalInset * 2
+    private func gain(for location: CGPoint, drawHeight: CGFloat) -> Double {
         let y = max(0, min(1, (location.y - verticalInset) / drawHeight))
         let gain = equalizerMinGain + (1 - Double(y)) * (equalizerMaxGain - equalizerMinGain)
         return min(equalizerMaxGain, max(equalizerMinGain, gain.rounded()))
@@ -797,46 +747,5 @@ private struct EqualizerGraph: View {
         settings.equalizerPresetID = "custom"
         settings.saveCurrentEqualizerProfileIfNeeded()
         PlayerController.shared.applyPlaybackSettings()
-    }
-}
-
-/// Subtle step tick marks and dB scale labels aligned to ±12 dB sliders.
-private struct SliderStepMarks: View {
-    let accentColor: Color
-    let currentValue: Double
-
-    private let steps = [-12, -9, -6, -3, 0, 3, 6, 9, 12]
-
-    var body: some View {
-        VStack(spacing: 3) {
-            HStack(spacing: 0) {
-                ForEach(steps, id: \.self) { step in
-                    let isMajor = step % 6 == 0
-                    let isZero = step == 0
-                    let isReached = (currentValue > 0 && step >= 0 && Double(step) <= currentValue)
-                        || (currentValue < 0 && step <= 0 && Double(step) >= currentValue)
-                    Rectangle()
-                        .fill(isZero ? accentColor.opacity(0.65) : (isReached ? accentColor.opacity(0.55) : AudiaTheme.textMuted.opacity(isMajor ? 0.55 : 0.3)))
-                        .frame(width: isZero ? 1.5 : 1, height: isZero ? 7 : (isMajor ? 5 : 3))
-                        .frame(maxWidth: .infinity)
-                }
-            }
-
-            HStack(spacing: 0) {
-                ForEach(steps, id: \.self) { step in
-                    if step % 6 == 0 {
-                        Text(step > 0 ? "+\(step)" : "\(step)")
-                            .font(.satoshi(size: 9.5, weight: step == 0 ? .semibold : .regular))
-                            .foregroundStyle(AudiaTheme.textMuted)
-                            .frame(maxWidth: .infinity)
-                    } else {
-                        Spacer()
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 6)
-        .allowsHitTesting(false)
     }
 }

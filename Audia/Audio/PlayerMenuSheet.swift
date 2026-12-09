@@ -20,10 +20,9 @@ struct PlayerMenuSheet: View {
     @EnvironmentObject private var settings: SettingsStore
 
     enum Destination: Hashable {
-        case equalizer
+        case eqList
     }
 
-    // Loaded state
     @State private var showPlaylistPicker = false
     @State private var showArtistPicker = false
     @State private var showShareDialog = false
@@ -61,11 +60,11 @@ struct PlayerMenuSheet: View {
                     Divider()
 
                     // 4. EQ
-                    NavigationLink(value: Destination.equalizer) {
+                    NavigationLink(value: Destination.eqList) {
                         MenuRowLabel(
                             icon: "slider.horizontal.3",
                             title: "EQ",
-                            subtitle: "Equalizer & audio effects"
+                            subtitle: settings.equalizerEnabled ? activeEQPresetName : "Off"
                         )
                     }
                     .buttonStyle(.plain)
@@ -89,8 +88,10 @@ struct PlayerMenuSheet: View {
             }
             .navigationDestination(for: Destination.self) { dest in
                 switch dest {
-                case .equalizer:
-                    EqualizerView(isSheet: true)
+                case .eqList:
+                    EqualizerPresetListView {
+                        navigate(.equalizer)
+                    }
                 }
             }
         }
@@ -928,6 +929,177 @@ struct SystemVolumeSlider: UIViewRepresentable {
             let path = UIBezierPath(ovalIn: CGRect(origin: .zero, size: CGSize(width: size, height: size)))
             path.fill()
         }
+    }
+}
+
+extension PlayerMenuSheet {
+    private var activeEQPresetName: String {
+        if let builtIn = EqualizerPresets.all.first(where: { $0.id == settings.equalizerPresetID }) {
+            return builtIn.name
+        }
+        if let custom = settings.equalizerCustomPresets.first(where: { $0.id == settings.equalizerPresetID }) {
+            return custom.name
+        }
+        return "Custom"
+    }
+}
+
+/// Minimal preset list pushed inside `PlayerMenuSheet` so users can pick EQ presets
+/// without leaving the player, with an option to open the full custom Equalizer page.
+private struct EqualizerPresetListView: View {
+    let onOpenFullEqualizer: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @EnvironmentObject private var settings: SettingsStore
+
+    private var effectiveAccent: Color {
+        settings.accentName == AccentPreset.all.first?.name ? AudiaTheme.primary : settings.accentColor
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 12) {
+                    VStack(spacing: 0) {
+                        presetRow(
+                            title: "Off",
+                            isSelected: !settings.equalizerEnabled
+                        ) {
+                            Haptics.light()
+                            settings.equalizerEnabled = false
+                            settings.saveCurrentEqualizerProfileIfNeeded()
+                            PlayerController.shared.applyPlaybackSettings()
+                        }
+
+                        if !settings.equalizerCustomPresets.isEmpty {
+                            ForEach(settings.equalizerCustomPresets, id: \.id) { preset in
+                                Divider().opacity(0.45).padding(.horizontal, 14)
+                                presetRow(
+                                    title: preset.name,
+                                    isSelected: settings.equalizerEnabled && settings.equalizerPresetID == preset.id
+                                ) {
+                                    applyPreset(preset)
+                                }
+                            }
+                        }
+
+                        if settings.equalizerEnabled && settings.equalizerPresetID == "custom" {
+                            Divider().opacity(0.45).padding(.horizontal, 14)
+                            presetRow(
+                                title: "Custom",
+                                isSelected: true
+                            ) {
+                                onOpenFullEqualizer()
+                            }
+                        }
+
+                        ForEach(EqualizerPresets.all, id: \.id) { preset in
+                            Divider().opacity(0.45).padding(.horizontal, 14)
+                            presetRow(
+                                title: preset.name,
+                                isSelected: settings.equalizerEnabled && settings.equalizerPresetID == preset.id
+                            ) {
+                                applyPreset(preset)
+                            }
+                        }
+                    }
+                    .background(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.04))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .stroke(
+                                        colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.07),
+                                        lineWidth: 0.8
+                                    )
+                            )
+                    )
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 64)
+                .padding(.bottom, 16)
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    Haptics.light()
+                    dismiss()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.satoshi(size: 16, weight: .semibold))
+                        .foregroundStyle(AudiaTheme.textPrimary)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Circle())
+                        .audiaGlassCircle()
+                }
+                .buttonStyle(BouncyScaleButtonStyle(scale: 0.9))
+                .accessibilityLabel("Back")
+
+                Text("EQ")
+                    .font(.satoshi(size: 20, weight: .bold))
+                    .foregroundStyle(AudiaTheme.textPrimary)
+                    .padding(.horizontal, 16)
+                    .frame(height: 40)
+                    .audiaGlassCapsule(isInteractive: false)
+
+                Spacer()
+
+                Button {
+                    Haptics.light()
+                    onOpenFullEqualizer()
+                } label: {
+                    Image(systemName: "slider.vertical.3")
+                        .font(.satoshi(size: 15, weight: .semibold))
+                        .foregroundStyle(AudiaTheme.textPrimary)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Circle())
+                        .audiaGlassCircle()
+                }
+                .buttonStyle(BouncyScaleButtonStyle(scale: 0.9))
+                .accessibilityLabel("Customize Equalizer")
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+        }
+        .background(Color.clear)
+        .audiaNavigationClearBackground()
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private func presetRow(
+        title: String,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(LocalizedStringKey(title))
+                    .font(.satoshi(size: 15.5, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(AudiaTheme.textPrimary)
+
+                Spacer()
+
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(effectiveAccent)
+                }
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 46)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func applyPreset(_ preset: EqualizerPreset) {
+        Haptics.selection()
+        settings.equalizerGains = preset.gains
+        settings.equalizerPresetID = preset.id
+        settings.equalizerEnabled = true
+        settings.saveCurrentEqualizerProfileIfNeeded()
+        PlayerController.shared.applyPlaybackSettings()
     }
 }
 

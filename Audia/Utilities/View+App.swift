@@ -197,7 +197,7 @@ struct AudiaGlassCapsuleModifier: ViewModifier {
                     )
             } else if colorScheme == .dark {
                 let darkTint = isActive
-                    ? Color.white.opacity(0.15)
+                    ? Color.black.opacity(0.42)
                     : Color.black.opacity(0.72)
                 content
                     .glassEffect(
@@ -252,7 +252,7 @@ struct AudiaGlassCircleModifier: ViewModifier {
                     )
             } else if colorScheme == .dark {
                 let darkTint = isActive
-                    ? Color.white.opacity(0.15)
+                    ? Color.black.opacity(0.42)
                     : Color.black.opacity(0.72)
                 content
                     .glassEffect(

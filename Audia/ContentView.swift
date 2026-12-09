@@ -397,13 +397,44 @@ struct AudiaSolidTabBar: View {
                 selectedTab = 1
             }
         } label: {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 21, weight: isSelected ? .bold : .semibold))
-                .foregroundStyle(isSelected ? activeTint : AudiaTheme.textPrimary)
-                .frame(width: 58, height: 58)
-                .contentShape(Circle())
-                .audiaGlassCircle(isActive: isSelected, isInteractive: true)
-                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.45 : 0.10), radius: 16, y: 6)
+            ZStack {
+                if isSelected {
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: colorScheme == .dark
+                                    ? [Color.white.opacity(0.13), Color.white.opacity(0.05)]
+                                    : [Color.white.opacity(0.92), Color.white.opacity(0.60)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .overlay(
+                            Circle()
+                                .strokeBorder(
+                                    LinearGradient(
+                                        colors: [
+                                            Color.white.opacity(colorScheme == .dark ? 0.26 : 1.0),
+                                            Color.white.opacity(colorScheme == .dark ? 0.06 : 0.35),
+                                            Color.white.opacity(colorScheme == .dark ? 0.16 : 0.80)
+                                        ],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    ),
+                                    lineWidth: 1.0
+                                )
+                        )
+                        .padding(5)
+                }
+
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 21, weight: isSelected ? .bold : .semibold))
+                    .foregroundStyle(isSelected ? activeTint : AudiaTheme.textPrimary)
+            }
+            .frame(width: 58, height: 58)
+            .contentShape(Circle())
+            .audiaGlassCircle(isActive: false, isInteractive: true)
+            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.45 : 0.10), radius: 16, y: 6)
         }
         .buttonStyle(BouncyScaleButtonStyle(scale: 0.90))
         .accessibilityLabel("Search")

@@ -34,7 +34,7 @@ struct PodcastsView: View {
                 VStack(spacing: 8) {
                     TabHeaderView(
                         title: "Podcasts",
-                        scrimHeight: 220,
+                        scrimHeight: 255,
                         showListenTogether: true,
                         onAccount: { router.podcastsPath.append(DetailRoute.settings) }
                     )
@@ -69,17 +69,23 @@ struct PodcastsView: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.satoshi(size: 14.5, weight: .semibold))
-                .foregroundStyle(AudiaTheme.textSecondary)
+                .foregroundStyle(searchFocused ? effectiveAccent : AudiaTheme.textPrimary.opacity(0.85))
 
-            TextField("Search podcasts & episodes", text: $viewModel.searchQuery)
-                .focused($searchFocused)
-                .font(.satoshi(size: 15, weight: .medium))
-                .submitLabel(.search)
-                .autocorrectionDisabled()
-                .foregroundStyle(AudiaTheme.textPrimary)
-                .onSubmit {
-                    viewModel.submitSearch()
-                }
+            TextField(
+                "",
+                text: $viewModel.searchQuery,
+                prompt: Text("Search podcasts & episodes")
+                    .foregroundColor(AudiaTheme.textPrimary.opacity(0.58))
+            )
+            .focused($searchFocused)
+            .font(.satoshi(size: 15, weight: .medium))
+            .submitLabel(.search)
+            .autocorrectionDisabled()
+            .foregroundStyle(AudiaTheme.textPrimary)
+            .tint(effectiveAccent)
+            .onSubmit {
+                viewModel.submitSearch()
+            }
 
             if !viewModel.searchQuery.isEmpty || viewModel.hasActiveSearch {
                 Button {
@@ -89,7 +95,7 @@ struct PodcastsView: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 16))
-                        .foregroundStyle(AudiaTheme.textSecondary)
+                        .foregroundStyle(AudiaTheme.textPrimary.opacity(0.72))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
@@ -97,7 +103,7 @@ struct PodcastsView: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 42)
-        .audiaGlassCapsule()
+        .audiaGlassCapsule(isInteractive: true)
     }
 
     // MARK: - Search Results

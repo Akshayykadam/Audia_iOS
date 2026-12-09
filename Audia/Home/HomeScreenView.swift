@@ -182,7 +182,8 @@ struct HomeScreenView: View {
             songColumnsSection(
                 title: section.displayTitle,
                 entries: entries,
-                combinedQueue: combinedQueue
+                combinedQueue: combinedQueue,
+                rowsPerColumn: 4
             )
         }
     }
@@ -196,10 +197,12 @@ struct HomeScreenView: View {
     private func songColumnsSection(
         title: String,
         entries: [(item: YTItem, isPinned: Bool)],
-        combinedQueue: [SongItem]
+        combinedQueue: [SongItem],
+        rowsPerColumn: Int = 3
     ) -> some View {
-        let columns = stride(from: 0, to: entries.count, by: 3).map { start in
-            Array(entries[start..<min(start + 3, entries.count)])
+        let step = max(1, rowsPerColumn)
+        let columns = stride(from: 0, to: entries.count, by: step).map { start in
+            Array(entries[start..<min(start + step, entries.count)])
         }
 
         return HorizontalSection(title: title, vSpacing: 4, contentVerticalPadding: 0, snapScroll: true) {

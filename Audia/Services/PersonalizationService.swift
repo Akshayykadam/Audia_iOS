@@ -14,8 +14,8 @@ actor PersonalizationService {
 
     // MARK: - Phase 1: Local sections (fast, load immediately)
 
-    func buildQuickPicks(limit: Int = 16) async -> HomeSection {
-        let target = max(limit, 16)
+    func buildQuickPicks(limit: Int = 28) async -> HomeSection {
+        let target = max(limit, 28)
         var pickedItems: [YTItem] = []
         var seenIds = Set<String>()
 
@@ -147,7 +147,7 @@ actor PersonalizationService {
             var selectedIds = Set<String>()
 
             // Offer variety on pull-to-refresh while preserving artist diversity
-            for _ in 0..<4 {
+            for _ in 0..<7 {
                 for artist in artistAffinities {
                     guard selectedSongs.count < target else { break }
                     let available = artist.songs.filter { !selectedIds.contains($0.id) }

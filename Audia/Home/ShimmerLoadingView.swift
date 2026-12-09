@@ -139,8 +139,8 @@ struct ShimmerChips: View {
 
 struct ShimmerLoadingView: View {
     private let chipWidths: [CGFloat] = [74, 92, 68, 90, 82]
-    private let rowTitleWidths: [CGFloat] = [152, 136, 118]
-    private let rowSubtitleWidths: [CGFloat] = [104, 118, 96]
+    private let rowTitleWidths: [CGFloat] = [152, 136, 118, 144, 128]
+    private let rowSubtitleWidths: [CGFloat] = [104, 118, 96, 110, 92]
 
     var body: some View {
         ScrollView {
@@ -173,12 +173,13 @@ struct ShimmerLoadingView: View {
             ShimmerSectionTitle(width: 118)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 14) {
-                    ForEach(0..<2, id: \.self) { _ in
+                    ForEach(0..<7, id: \.self) { colIdx in
                         VStack(spacing: 2) {
-                            ForEach(0..<3, id: \.self) { rowIdx in
+                            ForEach(0..<4, id: \.self) { rowIdx in
+                                let widthIndex = (rowIdx + colIdx) % rowTitleWidths.count
                                 ShimmerRow(
-                                    titleWidth: rowTitleWidths[rowIdx],
-                                    subtitleWidth: rowSubtitleWidths[rowIdx],
+                                    titleWidth: rowTitleWidths[widthIndex],
+                                    subtitleWidth: rowSubtitleWidths[widthIndex],
                                     thumbSize: DesignTokens.thumbSmall
                                 )
                                 .padding(.horizontal, DesignTokens.screenHPadding)
