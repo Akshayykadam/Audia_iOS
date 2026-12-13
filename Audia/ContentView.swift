@@ -16,6 +16,9 @@ struct ContentView: View {
     @State private var visitedTabs: Set<Int> = [0]
     @State private var isExpanded = false
     @State private var isPlayerPaneVisible = true
+    @State private var isSidebarHidden = false
+    @AppStorage("macSidebarAutoHide") private var autoHideSidebar = false
+    @State private var isSidebarHovered = false
     @State private var playerPanePodcastOverride: Bool?
     @State private var showDownloadStorageLimit = false
     @StateObject private var scrollState = MiniPlayerScrollState()
@@ -33,11 +36,20 @@ struct ContentView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let isPad = UIDevice.current.userInterfaceIdiom == .pad
-            let usesSidebar = isPad && proxy.size.width >= 680
-            let supportsPlayerPane = usesSidebar && proxy.size.width >= 1_060
+            let isPad = PlatformCapabilities.usesDesktopLayout || UIDevice.current.userInterfaceIdiom == .pad
+            let supportsSidebar = isPad && proxy.size.width >= 680
+            let isNarrowAutoHidden = PlatformCapabilities.usesDesktopLayout && proxy.size.width < 880
+            let usesSidebar: Bool = {
+                guard supportsSidebar else { return false }
+                if PlatformCapabilities.usesDesktopLayout {
+                    if isSidebarHidden || isNarrowAutoHidden { return false }
+                    if autoHideSidebar { return isSidebarHovered }
+                }
+                return true
+            }()
+            let supportsPlayerPane = supportsSidebar && (PlatformCapabilities.usesDesktopLayout || proxy.size.width >= 1_060)
             let hasPlayer = shouldShowPodcastMiniPlayer || nowPlaying.isBarPresented
-            let showsPlayerPane = supportsPlayerPane && isPlayerPaneVisible && hasPlayer
+            let showsPlayerPane = supportsPlayerPane && (PlatformCapabilities.usesDesktopLayout || isPlayerPaneVisible) && hasPlayer
             let showsPlayerOverlay = !supportsPlayerPane && (isExpanded || podcastPlayer.isFullPlayerPresented)
 
             HStack(spacing: 0) {
@@ -46,6 +58,13 @@ struct ContentView: View {
                         selectedTab: $selectedTab,
                         hasPlayer: hasPlayer,
                         isPlayerPaneVisible: showsPlayerPane,
+                        isSettingsVisible: PlatformCapabilities.usesDesktopLayout && router.isSettingsActive,
+                        isAutoHideEnabled: $autoHideSidebar,
+                        onHide: {
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                                isSidebarHidden = true
+                            }
+                        },
                         onPlayer: {
                             if supportsPlayerPane {
                                 if !isPlayerPaneVisible { playerPanePodcastOverride = nil }
@@ -58,39 +77,109 @@ struct ContentView: View {
                             if !router.isSettingsActive { router.open(.settings) }
                         }
                     )
-                    .frame(width: proxy.size.width < 900 ? 172 : 200)
+                    .frame(width: PlatformCapabilities.usesDesktopLayout ? DesktopLayout.sidebarWidth + 16 : (proxy.size.width < 900 ? 172 : 200))
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+                    .onHover { hovering in
+                        if PlatformCapabilities.usesDesktopLayout && autoHideSidebar {
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+                                isSidebarHovered = hovering
+                            }
+                        }
+                    }
 
-                    Divider()
+                    if !PlatformCapabilities.usesDesktopLayout {
+                        Divider()
+                    }
+                } else if PlatformCapabilities.usesDesktopLayout && supportsSidebar {
+                    VStack {
+                        Button {
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                                isSidebarHidden = false
+                                if autoHideSidebar { isSidebarHovered = true }
+                            }
+                        } label: {
+                            Image(systemName: "sidebar.left")
+                                .font(.satoshi(size: 13, weight: .semibold))
+                                .foregroundStyle(AudiaTheme.textPrimary)
+                                .frame(width: 34, height: 34)
+                                .contentShape(Circle())
+                                .audiaGlassCircle()
+                        }
+                        .buttonStyle(BouncyScaleButtonStyle(scale: 0.9))
+                        .help("Show Sidebar")
+                        .padding(.top, 14)
+                        .padding(.leading, 12)
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                    .onHover { hovering in
+                        if autoHideSidebar && !isSidebarHidden && hovering {
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+                                isSidebarHovered = true
+                            }
+                        }
+                    }
+                    .transition(.opacity)
                 }
 
                 tabContent
-                    .environment(\.appBottomClearanceOverride, usesSidebar ? (hasPlayer && !showsPlayerPane ? 104 : 24) : nil)
+                    .desktopContentBounds()
+                    .environment(\.appBottomClearanceOverride, supportsSidebar ? (hasPlayer && !showsPlayerPane ? (PlatformCapabilities.usesDesktopLayout ? 24 : 104) : 24) : nil)
                     .overlay(alignment: .bottom) {
-                        if showsPlayerPane {
+                        if PlatformCapabilities.usesDesktopLayout {
+                            ZStack(alignment: .bottom) {
+                                AudiaBottomFadeScrim(height: 88)
+                                if !showsPlayerPane {
+                                    bottomControls(
+                                        showsTabBar: false,
+                                        inPane: supportsPlayerPane,
+                                        bottomInset: proxy.safeAreaInsets.bottom
+                                    )
+                                }
+                            }
+                        } else if showsPlayerPane {
                             AudiaBottomFadeScrim(height: 115)
                                 .ignoresSafeArea(edges: .bottom)
                         } else {
                             bottomControls(
-                                showsTabBar: !usesSidebar && router.isAtRootTab,
+                                showsTabBar: !supportsSidebar && router.isAtRootTab,
                                 inPane: supportsPlayerPane,
                                 bottomInset: proxy.safeAreaInsets.bottom
                             )
                         }
                     }
+                    .clipShape(RoundedRectangle(cornerRadius: PlatformCapabilities.usesDesktopLayout ? 22 : 0, style: .continuous))
+                    .overlay {
+                        if PlatformCapabilities.usesDesktopLayout {
+                            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.75)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .padding(.vertical, PlatformCapabilities.usesDesktopLayout ? 12 : 0)
+                    .padding(.leading, PlatformCapabilities.usesDesktopLayout ? 10 : 0)
+                    .padding(.trailing, PlatformCapabilities.usesDesktopLayout ? (showsPlayerPane ? 2 : 12) : 0)
 
                 if showsPlayerPane {
                     playerPanel(
                         podcast: playerPaneShowsPodcast,
                         presentation: .sidebar,
-                        onCollapse: { isPlayerPaneVisible = false }
+                        onCollapse: {
+                            withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                                isPlayerPaneVisible = false
+                            }
+                        }
                     )
-                    .frame(width: min(390, max(328, proxy.size.width * 0.30)))
+                    .frame(width: PlatformCapabilities.usesDesktopLayout ? DesktopLayout.playerWidth : min(390, max(328, proxy.size.width * 0.30)))
                     .padding(.vertical, 12)
                     .padding(.leading, 8)
                     .padding(.trailing, 12)
+                    .transition(.move(edge: .trailing).combined(with: .opacity).combined(with: .scale(scale: 0.97, anchor: .trailing)))
                     .accessibilityIdentifier("ipad-now-playing-pane")
                 }
             }
+            .animation(.spring(response: 0.34, dampingFraction: 0.84), value: usesSidebar)
+            .animation(.spring(response: 0.36, dampingFraction: 0.84), value: showsPlayerPane)
             .accessibilityHidden(showsPlayerOverlay)
             .overlay {
                 if showsPlayerOverlay {
@@ -111,13 +200,14 @@ struct ContentView: View {
                                 .accessibilityIdentifier("ipad-now-playing-card")
                                 .accessibilityAction(.escape, collapsePlayerOverlay)
                         }
-                        .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     } else {
                         playerContent(podcast: isPodcast, onCollapse: collapsePlayerOverlay)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
             }
+            .animation(.spring(response: 0.36, dampingFraction: 0.84), value: showsPlayerOverlay)
             .background(AudiaTheme.background.ignoresSafeArea())
             .ignoresSafeArea(edges: .bottom)
             .onChange(of: supportsPlayerPane) { supportsPane in
@@ -236,14 +326,20 @@ struct ContentView: View {
                     .accessibilityHidden(selectedTab != 3)
             }
         }
-        .animation(.easeInOut(duration: 0.16), value: selectedTab)
+        .animation(.spring(response: 0.28, dampingFraction: 0.88), value: selectedTab)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder
     private func bottomControls(showsTabBar: Bool, inPane: Bool, bottomInset: CGFloat) -> some View {
         let hasMiniPlayer = shouldShowPodcastMiniPlayer || nowPlaying.isBarPresented
-        if hasMiniPlayer || showsTabBar {
+        if PlatformCapabilities.usesDesktopLayout, hasMiniPlayer {
+            DesktopMiniPlayer(podcast: shouldShowPodcastMiniPlayer) {
+                openPlayer(podcast: shouldShowPodcastMiniPlayer, inPane: inPane)
+            }
+            .transition(.move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.96, anchor: .bottom)))
+            .animation(.spring(response: 0.36, dampingFraction: 0.84), value: hasMiniPlayer)
+        } else if hasMiniPlayer || showsTabBar {
             let scrimHeight: CGFloat = hasMiniPlayer && showsTabBar ? 150 : 115
 
             ZStack(alignment: .bottom) {
@@ -293,15 +389,18 @@ struct ContentView: View {
         presentation: NowPlayingPanelPresentation,
         onCollapse: @escaping () -> Void
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: presentation == .card ? 28 : 24)
+        let shape = RoundedRectangle(cornerRadius: (presentation == .card && !PlatformCapabilities.usesDesktopLayout) ? 20 : 24, style: .continuous)
         return playerContent(podcast: podcast, presentation: presentation, onCollapse: onCollapse)
-            .background(AudiaTheme.surfaceElevated)
+            .background(PlatformCapabilities.usesDesktopLayout ? Color.clear : AudiaTheme.surfaceElevated)
             .clipShape(shape)
+            .modifier(DesktopGlassPanelModifier(enabled: PlatformCapabilities.usesDesktopLayout, cornerRadius: 24))
             .overlay {
-                shape.strokeBorder(AudiaTheme.surfaceBorder.opacity(0.8))
-                    .allowsHitTesting(false)
+                if !PlatformCapabilities.usesDesktopLayout {
+                    shape.strokeBorder(AudiaTheme.surfaceBorder.opacity(0.8))
+                        .allowsHitTesting(false)
+                }
             }
-            .shadow(color: presentation == .card ? .black.opacity(0.22) : .clear, radius: 24, y: 8)
+            .shadow(color: (presentation == .card || PlatformCapabilities.usesDesktopLayout) ? .black.opacity(0.22) : .clear, radius: 24, y: 8)
     }
 
     private func openPlayer(podcast: Bool, inPane: Bool) {
@@ -347,17 +446,50 @@ private struct AudiaSidebar: View {
     @Binding var selectedTab: Int
     let hasPlayer: Bool
     let isPlayerPaneVisible: Bool
+    let isSettingsVisible: Bool
+    @Binding var isAutoHideEnabled: Bool
+    let onHide: () -> Void
     let onPlayer: () -> Void
     let onSettings: () -> Void
+    @Namespace private var pillNamespace
+    @State private var hoveredItem: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Audia")
-                .font(.satoshi(.title, weight: .bold))
-                .foregroundStyle(AudiaTheme.textPrimary)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+            HStack(spacing: 6) {
+                Text("Audia")
+                    .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 21 : 28, weight: .bold))
+                    .foregroundStyle(AudiaTheme.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+
+                Spacer(minLength: 4)
+
+                if PlatformCapabilities.usesDesktopLayout {
+                    Button {
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
+                            isAutoHideEnabled.toggle()
+                        }
+                    } label: {
+                        Image(systemName: isAutoHideEnabled ? "pin.slash" : "pin")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(isAutoHideEnabled ? AudiaTheme.primary : AudiaTheme.textSecondary)
+                            .frame(width: 26, height: 26)
+                    }
+                    .buttonStyle(DesktopControlStyle())
+                    .help(isAutoHideEnabled ? "Disable Auto-Hide Sidebar" : "Auto-Hide Sidebar")
+
+                    Button(action: onHide) {
+                        Image(systemName: "sidebar.left")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(AudiaTheme.textSecondary)
+                            .frame(width: 26, height: 26)
+                    }
+                    .buttonStyle(DesktopControlStyle())
+                    .help("Hide Sidebar")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, PlatformCapabilities.usesDesktopLayout ? 14 : 10)
 
             ScrollView {
                 VStack(spacing: 4) {
@@ -371,68 +503,143 @@ private struct AudiaSidebar: View {
             .accessibilityIdentifier("ipad-sidebar")
 
             VStack(spacing: 4) {
-                if hasPlayer {
+                if PlatformCapabilities.usesDesktopLayout {
+                    listenTogetherSidebarButton
+                }
+                if hasPlayer && !PlatformCapabilities.usesDesktopLayout {
                     sidebarButton("Now Playing", icon: "play.rectangle", isSelected: isPlayerPaneVisible, action: onPlayer)
                         .accessibilityIdentifier("ipad-now-playing-toggle")
                 }
-                sidebarButton("Settings", icon: "gearshape", action: onSettings)
+                sidebarButton("Settings", id: "settings", icon: "gearshape", isSelected: isSettingsVisible, action: onSettings)
             }
         }
         .padding(.horizontal, 12)
         .padding(.top, 12)
-        .padding(.bottom, 24)
+        .padding(.bottom, PlatformCapabilities.usesDesktopLayout ? 14 : 24)
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .background {
-            ZStack {
-                AudiaTheme.surface
+            if !PlatformCapabilities.usesDesktopLayout {
+                ZStack {
+                    AudiaTheme.surface
 
-                VStack(spacing: 0) {
-                    AudiaTopFadeScrim(height: 175)
-                    Spacer(minLength: 0)
-                    AudiaBottomFadeScrim(height: hasPlayer ? 115 : 72)
+                    VStack(spacing: 0) {
+                        AudiaTopFadeScrim(height: 175)
+                        Spacer(minLength: 0)
+                        AudiaBottomFadeScrim(height: hasPlayer ? 115 : 72)
+                    }
+                }
+                .ignoresSafeArea(edges: [.top, .bottom])
+                .allowsHitTesting(false)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: PlatformCapabilities.usesDesktopLayout ? 22 : 0, style: .continuous))
+        .modifier(DesktopGlassPanelModifier(enabled: PlatformCapabilities.usesDesktopLayout, cornerRadius: 22))
+        .shadow(color: PlatformCapabilities.usesDesktopLayout ? .black.opacity(0.16) : .clear, radius: 18, y: 6)
+        .padding(.vertical, PlatformCapabilities.usesDesktopLayout ? 12 : 0)
+        .padding(.leading, PlatformCapabilities.usesDesktopLayout ? 12 : 0)
+        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: selectedTab)
+        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: isSettingsVisible)
+        .animation(.spring(response: 0.28, dampingFraction: 0.82), value: isPlayerPaneVisible)
+    }
+
+    private var listenTogetherSidebarButton: some View {
+        let isActive = SyncPlayManager.shared.session != nil
+        let isHovered = hoveredItem == "listen-together"
+        return Button {
+            Haptics.light()
+            SyncPlayManager.shared.isModalPresented = true
+        } label: {
+            HStack(spacing: 11) {
+                Image(systemName: "person.2.wave.2.fill")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(isActive ? Color.green : (isHovered ? AudiaTheme.textPrimary : AudiaTheme.textSecondary))
+                    .frame(width: 22)
+                    .accessibilityHidden(true)
+
+                Text("Listen Together")
+                    .font(.satoshi(size: 13, weight: isActive ? .bold : .medium))
+                    .foregroundStyle(isActive ? AudiaTheme.textPrimary : (isHovered ? AudiaTheme.textPrimary.opacity(0.88) : AudiaTheme.textSecondary))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+            .background {
+                if isHovered {
+                    Capsule().fill(Color.primary.opacity(0.06))
                 }
             }
-            .ignoresSafeArea(edges: [.top, .bottom])
-            .allowsHitTesting(false)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(BouncyScaleButtonStyle(scale: 0.97, pressedOpacity: 0.92))
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.14)) {
+                hoveredItem = hovering ? "listen-together" : (hoveredItem == "listen-together" ? nil : hoveredItem)
+            }
         }
     }
 
     private func section(_ title: LocalizedStringKey, icon: String, selectedIcon: String, index: Int) -> some View {
-        let isSelected = selectedTab == index
-        return sidebarButton(title, icon: isSelected ? selectedIcon : icon, isSelected: isSelected) {
+        let isSelected = selectedTab == index && !isSettingsVisible
+        return sidebarButton(title, id: "tab-\(index)", icon: isSelected ? selectedIcon : icon, isSelected: isSelected, matchedId: "sidebar-nav-pill") {
+            if PlatformCapabilities.usesDesktopLayout, selectedTab == index {
+                while AppRouter.shared.activePathDepth > 0 { AppRouter.shared.popActiveRoute() }
+            }
             selectedTab = index
         }
     }
 
     private func sidebarButton(
         _ title: LocalizedStringKey,
+        id: String = UUID().uuidString,
         icon: String,
         isSelected: Bool = false,
+        matchedId: String? = nil,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        let isHovered = hoveredItem == id
+        return Button(action: action) {
             HStack(spacing: 11) {
                 Image(systemName: icon)
-                    .font(.system(size: 17, weight: .medium))
+                    .font(.system(size: PlatformCapabilities.usesDesktopLayout ? 15 : 17, weight: .medium))
                     .frame(width: 22)
                     .accessibilityHidden(true)
 
                 Text(title)
-                    .font(.satoshi(.callout, weight: isSelected ? .bold : .medium))
+                    .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: isSelected ? .bold : .medium))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .foregroundStyle(isSelected ? AudiaTheme.textPrimary : AudiaTheme.textSecondary)
+            .foregroundStyle(isSelected ? AudiaTheme.textPrimary : (isHovered ? AudiaTheme.textPrimary.opacity(0.88) : AudiaTheme.textSecondary))
             .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.vertical, PlatformCapabilities.usesDesktopLayout ? 6 : 9)
+            .frame(maxWidth: .infinity, minHeight: PlatformCapabilities.usesDesktopLayout ? 32 : 44, alignment: .leading)
             .background {
                 if isSelected {
-                    RoundedRectangle(cornerRadius: 12).fill(AudiaTheme.surfaceVariant)
+                    if PlatformCapabilities.usesDesktopLayout {
+                        let pill = Capsule().fill(AudiaTheme.surfaceVariant)
+                        if let matchedId {
+                            pill.matchedGeometryEffect(id: matchedId, in: pillNamespace)
+                        } else {
+                            pill
+                        }
+                    } else {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(AudiaTheme.surfaceVariant)
+                    }
+                } else if PlatformCapabilities.usesDesktopLayout && isHovered {
+                    Capsule().fill(Color.primary.opacity(0.06))
                 }
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BouncyScaleButtonStyle(scale: 0.97, pressedOpacity: 0.92))
+        .onHover { hovering in
+            if PlatformCapabilities.usesDesktopLayout {
+                withAnimation(.easeOut(duration: 0.14)) {
+                    hoveredItem = hovering ? id : (hoveredItem == id ? nil : hoveredItem)
+                }
+            }
+        }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

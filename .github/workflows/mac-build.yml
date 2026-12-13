@@ -1,0 +1,79 @@
+name: Build Mac app
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['mac-v*']
+  pull_request:
+    paths:
+      - 'Audia/**'
+      - 'AudiaSafariExtension/**'
+      - 'AudiaShareExtension/**'
+      - 'Audia.xcodeproj/**'
+      - 'Vendor/SwiftyTube/**'
+      - 'scripts/**'
+      - 'build_mac.sh'
+      - '.github/workflows/mac-build.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependency build tools
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
+        run: brew install gnu-sed pkg-config autoconf automake libtool
+      - name: Record toolchain
+        run: xcodebuild -version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            build/ffmpeg-kit-next
+            build/ffmpeg-catalyst-staged
+            build/ffmpeg-kit-mac-xcframeworks
+            build/DerivedDataApp/SourcePackages
+          key: mac-arm64-${{ runner.os }}-${{ hashFiles('scripts/prepare_mac_ffmpeg.sh', 'scripts/rename_ffmpeg_frameworks.py', 'scripts/validate_mac_ffmpeg.py', 'scripts/normalize_catalyst_frameworks.py', 'Audia.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - name: Build and package without Apple credentials
+        run: ./build_mac.sh
+      - name: Check the existing iOS target
+        run: |
+          xcodebuild -project Audia.xcodeproj -scheme Audia -configuration Debug \
+            -derivedDataPath build/DerivedDataApp -destination 'generic/platform=iOS' \
+            ARCHS=arm64 SKIP_SWIFTLINT=YES CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' CODE_SIGN_ENTITLEMENTS='' build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Audia-macOS-arm64
+          path: |
+            build/mac/*.dmg
+            build/mac/*.zip
+            build/mac/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/mac-v')
+    needs: mac
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Audia-macOS-arm64
+          path: release
+      - name: Create GitHub draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$RELEASE_TAG" release/* --verify-tag --draft --latest=false \
+            --title "Audia for Mac $RELEASE_TAG" \
+            --notes "Apple silicon Mac build. No login required. Ad-hoc signed; not notarized. See docs/MACOS_INSTALL.md for installation and limitations."

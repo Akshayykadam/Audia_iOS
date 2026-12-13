@@ -24,6 +24,7 @@ enum SyncBridge {
     }
 
     static func checkAndSyncIfStale() async {
+        guard PlatformCapabilities.supportsAccountSync else { return }
         await incremental.checkAndSyncIfStale(options: options) {
             await LikeStore.shared.refresh()
             await MainActor.run {
@@ -33,6 +34,7 @@ enum SyncBridge {
     }
 
     static func forceFullSync() async {
+        guard PlatformCapabilities.supportsAccountSync else { return }
         await incremental.forceFullSync(options: options) {
             await LikeStore.shared.refresh()
             await MainActor.run {

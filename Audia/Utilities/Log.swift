@@ -16,9 +16,7 @@ final class FileLog {
     private let maxBytes = 1_000_000
 
     var fileURL: URL? {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)
-            .first?
-            .appendingPathComponent("log.txt")
+        AudiaStorage.dataDirectory.appendingPathComponent("log.txt")
     }
 
     private init() {}

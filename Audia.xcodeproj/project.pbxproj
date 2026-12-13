@@ -8,7 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		14A200092FF40002006B3990 /* AudiaShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 14A200072FF40002006B3990 /* AudiaShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		14A200092FF40001006B3990 /* AudiaWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 14A200072FF40001006B3990 /* AudiaWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		14A200092FF40001006B3990 /* AudiaWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 14A200072FF40001006B3990 /* AudiaWidgets.appex */; platformFilters = (ios, ); settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		14A100092FF40001006B3990 /* AudiaSafariExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 14A100072FF40001006B3990 /* AudiaSafariExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		144200113040C1BE0032F8CD /* fk_libavcodec.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 144200013040C1BE0032F8CD /* fk_libavcodec.xcframework */; };
 		144200123040C1BE0032F8CD /* fk_libavdevice.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 144200023040C1BE0032F8CD /* fk_libavdevice.xcframework */; };
@@ -95,14 +95,14 @@
 		14A200072FF40002006B3990 /* AudiaShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = AudiaShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		14A200072FF40001006B3990 /* AudiaWidgets.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = AudiaWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		14A100072FF40001006B3990 /* AudiaSafariExtension.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = AudiaSafariExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		144200013040C1BE0032F8CD /* fk_libavcodec.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = fk_libavcodec.xcframework; path = "build/ffmpeg-kit-xcframeworks/fk_libavcodec.xcframework"; sourceTree = SOURCE_ROOT; };
-		144200023040C1BE0032F8CD /* fk_libavdevice.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = fk_libavdevice.xcframework; path = "build/ffmpeg-kit-xcframeworks/fk_libavdevice.xcframework"; sourceTree = SOURCE_ROOT; };
-		144200033040C1BE0032F8CD /* fk_libavfilter.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = fk_libavfilter.xcframework; path = "build/ffmpeg-kit-xcframeworks/fk_libavfilter.xcframework"; sourceTree = SOURCE_ROOT; };
-		144200043040C1BE0032F8CD /* fk_libavformat.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = fk_libavformat.xcframework; path = "build/ffmpeg-kit-xcframeworks/fk_libavformat.xcframework"; sourceTree = SOURCE_ROOT; };
-		144200053040C1BE0032F8CD /* fk_libavutil.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = fk_libavutil.xcframework; path = "build/ffmpeg-kit-xcframeworks/fk_libavutil.xcframework"; sourceTree = SOURCE_ROOT; };
-		144200063040C1BE0032F8CD /* fk_libswresample.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = fk_libswresample.xcframework; path = "build/ffmpeg-kit-xcframeworks/fk_libswresample.xcframework"; sourceTree = SOURCE_ROOT; };
-		144200073040C1BE0032F8CD /* fk_libswscale.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = fk_libswscale.xcframework; path = "build/ffmpeg-kit-xcframeworks/fk_libswscale.xcframework"; sourceTree = SOURCE_ROOT; };
-		144200083040C1BE0032F8CD /* ffmpegkit.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = ffmpegkit.xcframework; path = "build/ffmpeg-kit-xcframeworks/ffmpegkit.xcframework"; sourceTree = SOURCE_ROOT; };
+		144200013040C1BE0032F8CD /* fk_libavcodec.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = fk_libavcodec.xcframework; path = "$(AUDIA_FFMPEG_DIR)/fk_libavcodec.xcframework"; sourceTree = SOURCE_ROOT; };
+		144200023040C1BE0032F8CD /* fk_libavdevice.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = fk_libavdevice.xcframework; path = "$(AUDIA_FFMPEG_DIR)/fk_libavdevice.xcframework"; sourceTree = SOURCE_ROOT; };
+		144200033040C1BE0032F8CD /* fk_libavfilter.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = fk_libavfilter.xcframework; path = "$(AUDIA_FFMPEG_DIR)/fk_libavfilter.xcframework"; sourceTree = SOURCE_ROOT; };
+		144200043040C1BE0032F8CD /* fk_libavformat.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = fk_libavformat.xcframework; path = "$(AUDIA_FFMPEG_DIR)/fk_libavformat.xcframework"; sourceTree = SOURCE_ROOT; };
+		144200053040C1BE0032F8CD /* fk_libavutil.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = fk_libavutil.xcframework; path = "$(AUDIA_FFMPEG_DIR)/fk_libavutil.xcframework"; sourceTree = SOURCE_ROOT; };
+		144200063040C1BE0032F8CD /* fk_libswresample.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = fk_libswresample.xcframework; path = "$(AUDIA_FFMPEG_DIR)/fk_libswresample.xcframework"; sourceTree = SOURCE_ROOT; };
+		144200073040C1BE0032F8CD /* fk_libswscale.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = fk_libswscale.xcframework; path = "$(AUDIA_FFMPEG_DIR)/fk_libswscale.xcframework"; sourceTree = SOURCE_ROOT; };
+		144200083040C1BE0032F8CD /* ffmpegkit.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = ffmpegkit.xcframework; path = "$(AUDIA_FFMPEG_DIR)/ffmpegkit.xcframework"; sourceTree = SOURCE_ROOT; };
 		14B5762F2FF190EF006B3990 /* Audia.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Audia.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -133,6 +133,7 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Resources/Info.plist,
+				Resources/Mac.entitlements,
 			);
 			target = 14B5762E2FF190EF006B3990 /* Audia */;
 		};
@@ -539,6 +540,7 @@
 		};
 		14A2000B2FF40001006B3990 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
+			platformFilters = (ios, );
 			target = 14A200012FF40001006B3990 /* AudiaWidgets */;
 			targetProxy = 14A2000C2FF40001006B3990 /* PBXContainerItemProxy */;
 		};
@@ -578,6 +580,9 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				"TARGETED_DEVICE_FAMILY[sdk=macosx*]" = "6";
+				SUPPORTS_MACCATALYST = YES;
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 			};
 			name = Debug;
 		};
@@ -609,6 +614,9 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				"TARGETED_DEVICE_FAMILY[sdk=macosx*]" = "6";
+				SUPPORTS_MACCATALYST = YES;
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 			};
 			name = Release;
 		};
@@ -641,6 +649,9 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				"TARGETED_DEVICE_FAMILY[sdk=macosx*]" = "6";
+				SUPPORTS_MACCATALYST = YES;
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 			};
 			name = Debug;
 		};
@@ -673,6 +684,9 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				"TARGETED_DEVICE_FAMILY[sdk=macosx*]" = "6";
+				SUPPORTS_MACCATALYST = YES;
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 			};
 			name = Release;
 		};
@@ -704,6 +718,9 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				"TARGETED_DEVICE_FAMILY[sdk=macosx*]" = "6";
+				SUPPORTS_MACCATALYST = YES;
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 			};
 			name = Debug;
 		};
@@ -735,6 +752,9 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				"TARGETED_DEVICE_FAMILY[sdk=macosx*]" = "6";
+				SUPPORTS_MACCATALYST = YES;
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 			};
 			name = Release;
 		};
@@ -864,7 +884,12 @@
 		14B5763B2FF190F0006B3990 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_ENTITLEMENTS = Audia/Audia.entitlements;
+				AUDIA_FFMPEG_DIR = build/ffmpeg-kit-xcframeworks;
+                "AUDIA_FFMPEG_DIR[sdk=macosx*]" = "build/ffmpeg-kit-mac-xcframeworks";
+                CODE_SIGN_ENTITLEMENTS = Audia/Audia.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Audia/Resources/Mac.entitlements;
+				"ENABLE_APP_SANDBOX[sdk=macosx*]" = NO;
+				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_WARN_DOCUMENTATION_COMMENTS = NO;
@@ -891,13 +916,21 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				"TARGETED_DEVICE_FAMILY[sdk=macosx*]" = "6";
+				SUPPORTS_MACCATALYST = YES;
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 			};
 			name = Debug;
 		};
 		14B5763C2FF190F0006B3990 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_ENTITLEMENTS = Audia/Audia.entitlements;
+				AUDIA_FFMPEG_DIR = build/ffmpeg-kit-xcframeworks;
+                "AUDIA_FFMPEG_DIR[sdk=macosx*]" = "build/ffmpeg-kit-mac-xcframeworks";
+                CODE_SIGN_ENTITLEMENTS = Audia/Audia.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Audia/Resources/Mac.entitlements;
+				"ENABLE_APP_SANDBOX[sdk=macosx*]" = NO;
+				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_WARN_DOCUMENTATION_COMMENTS = NO;
@@ -924,6 +957,9 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				"TARGETED_DEVICE_FAMILY[sdk=macosx*]" = "6";
+				SUPPORTS_MACCATALYST = YES;
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 			};
 			name = Release;
 		};

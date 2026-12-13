@@ -294,6 +294,12 @@ public final class WidgetDataStore {
     }
 
     public var containerDirectory: URL {
+        #if targetEnvironment(macCatalyst)
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("Audia", isDirectory: true)
+        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        return base
+        #else
         if let shared = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.appGroupId) {
             return shared
         }
@@ -322,6 +328,7 @@ public final class WidgetDataStore {
         return tempShared
         #else
         return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+        #endif
         #endif
     }
 
@@ -550,7 +557,7 @@ public extension Image {
 
 // MARK: - ActivityKit Live Activity Attributes
 
-#if canImport(ActivityKit)
+#if canImport(ActivityKit) && !targetEnvironment(macCatalyst)
 import ActivityKit
 
 @available(iOS 16.1, *)

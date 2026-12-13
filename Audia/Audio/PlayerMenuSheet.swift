@@ -140,7 +140,7 @@ struct PlayerMenuSheet: View {
             ModernVolumeSlider(volumeObserver: volumeObserver)
                 .frame(maxWidth: .infinity)
                 .frame(height: 32)
-                .accessibilityLabel("System volume")
+                .accessibilityLabel(PlatformCapabilities.usesDesktopLayout ? "App volume" : "System volume")
         }
         .padding(16)
         .background(cardBackground)
@@ -750,6 +750,33 @@ struct SongDetailsView: View {
 
 // MARK: - System Volume Controls
 
+#if targetEnvironment(macCatalyst)
+@MainActor
+final class SystemVolumeObserver: ObservableObject {
+    @Published var volume: Float = Float(SettingsStore.shared.playerVolume)
+    private var observation: AnyCancellable?
+    private var lastNonZeroVolume: Float = 0.5
+
+    init() {
+        observation = SettingsStore.shared.$playerVolume.sink { [weak self] value in
+            self?.volume = Float(value)
+        }
+    }
+
+    func setVolume(_ value: Float) {
+        let clamped = max(0, min(1, value))
+        SettingsStore.shared.playerVolume = Double(clamped)
+        volume = clamped
+        PlayerController.shared.applyPlayerVolume()
+        PodcastPlayerController.shared.applyPlayerVolume()
+    }
+
+    func toggleMute() {
+        if volume > 0.01 { lastNonZeroVolume = volume; setVolume(0) }
+        else { setVolume(lastNonZeroVolume) }
+    }
+}
+#else
 @MainActor
 final class SystemVolumeObserver: ObservableObject {
     @Published var volume: Float = AVAudioSession.sharedInstance().outputVolume
@@ -790,6 +817,8 @@ final class SystemVolumeObserver: ObservableObject {
         }
     }
 }
+
+#endif
 
 private struct ModernVolumeSlider: View {
     @ObservedObject var volumeObserver: SystemVolumeObserver
@@ -832,15 +861,23 @@ private struct ModernVolumeSlider: View {
             )
         }
         .frame(height: 32)
+        #if !targetEnvironment(macCatalyst)
         .background(
             SystemVolumeSlider(volumeObserver: volumeObserver)
                 .frame(width: 1, height: 1)
                 .opacity(0.001)
                 .allowsHitTesting(false)
         )
+        #endif
     }
 }
 
+#if targetEnvironment(macCatalyst)
+struct SystemVolumeSlider: View {
+    @ObservedObject var volumeObserver: SystemVolumeObserver
+    var body: some View { EmptyView() }
+}
+#else
 struct SystemVolumeSlider: UIViewRepresentable {
     @ObservedObject var volumeObserver: SystemVolumeObserver
 
@@ -931,6 +968,8 @@ struct SystemVolumeSlider: UIViewRepresentable {
         }
     }
 }
+
+#endif
 
 extension PlayerMenuSheet {
     private var activeEQPresetName: String {
@@ -1103,6 +1142,7 @@ private struct EqualizerPresetListView: View {
     }
 }
 
+#if !targetEnvironment(macCatalyst)
 final class CustomMPVolumeView: MPVolumeView {
     var onSliderFound: ((UISlider) -> Void)?
     private(set) var slider: UISlider?
@@ -1121,3 +1161,5 @@ final class CustomMPVolumeView: MPVolumeView {
         }
     }
 }
+
+#endif

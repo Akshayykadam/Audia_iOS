@@ -80,6 +80,7 @@ struct LibraryView: View {
                 )
             }
             .frame(maxHeight: .infinity, alignment: .top)
+            .audiaScreenBackground()
             .toolbar(.hidden, for: .navigationBar)
             .detailRouteDestinations()
             .overlay {
@@ -158,7 +159,7 @@ struct LibraryView: View {
         LazyVStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Podcasts")
-                    .font(.satoshi(size: 26, weight: .bold))
+                    .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 18 : 26, weight: .bold))
                     .foregroundStyle(AudiaTheme.textPrimary)
                 Spacer()
                 Text("\(podcasts.count)")
@@ -192,7 +193,7 @@ struct LibraryView: View {
                         .foregroundStyle(AudiaTheme.textPrimary)
                         .lineLimit(1)
                     Text("Podcast")
-                        .font(.satoshi(size: 14))
+                        .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 11 : 14))
                         .foregroundStyle(AudiaTheme.textSecondary)
                         .lineLimit(1)
                 }
@@ -219,25 +220,32 @@ struct LibraryView: View {
 
     // MARK: - Auto Playlists List (Audia style)
 
+    @ViewBuilder
     private var autoPlaylistsList: some View {
-        VStack(spacing: 2) {
-            ForEach(autoPlaylists) { info in
-                if let detailRoute = info.detailRoute {
-                    NavigationLink(value: detailRoute) {
-                        autoPlaylistRow(info: info)
-                    }
+        if PlatformCapabilities.usesDesktopLayout {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 12) {
+                autoPlaylistLinks
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 12)
+        } else {
+            VStack(spacing: 2) { autoPlaylistLinks }
+                .padding(.vertical, 4)
+        }
+    }
+
+    private var autoPlaylistLinks: some View {
+        ForEach(autoPlaylists) { info in
+            if let detailRoute = info.detailRoute {
+                NavigationLink(value: detailRoute) { autoPlaylistRow(info: info) }
                     .buttonStyle(.plain)
-                } else if let route = info.route {
-                    NavigationLink(value: DetailRoute.autoPlaylist(route)) {
-                        autoPlaylistRow(info: info)
-                    }
+            } else if let route = info.route {
+                NavigationLink(value: DetailRoute.autoPlaylist(route)) { autoPlaylistRow(info: info) }
                     .buttonStyle(.plain)
-                } else {
-                    autoPlaylistRow(info: info)
-                }
+            } else {
+                autoPlaylistRow(info: info)
             }
         }
-        .padding(.vertical, 4)
     }
 
     private func autoPlaylistRow(info: AutoPlaylistInfo) -> some View {
@@ -245,7 +253,7 @@ struct LibraryView: View {
             ZStack {
                 Circle()
                     .fill(AudiaTheme.surfaceVariant)
-                    .frame(width: 48, height: 48)
+                    .frame(width: PlatformCapabilities.usesDesktopLayout ? 34 : 48, height: PlatformCapabilities.usesDesktopLayout ? 34 : 48)
                     .overlay(Circle().stroke(AudiaTheme.surfaceBorder, lineWidth: 1))
                 if info.icon.hasPrefix("asset:") {
                     Image(String(info.icon.dropFirst(6)))
@@ -263,7 +271,7 @@ struct LibraryView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(LocalizedStringKey(info.title))
-                    .font(.satoshi(size: 16.5, weight: .semibold))
+                    .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16.5, weight: .semibold))
                     .foregroundStyle(AudiaTheme.textPrimary)
                 if let subtitle = info.subtitle {
                     Text(LocalizedStringKey(subtitle))
@@ -276,6 +284,8 @@ struct LibraryView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+        .frame(minHeight: PlatformCapabilities.usesDesktopLayout ? 64 : nil)
+        .modifier(DesktopGlassPanelModifier(enabled: PlatformCapabilities.usesDesktopLayout, cornerRadius: 18))
         .contentShape(Rectangle())
     }
 
@@ -292,6 +302,21 @@ struct LibraryView: View {
             .padding(.horizontal, 20)
             .padding(.top, 20)
             .padding(.bottom, 8)
+
+            if PlatformCapabilities.usesDesktopLayout && playlists.isEmpty && albums.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("No playlists yet")
+                        .font(.satoshi(size: 14, weight: .semibold))
+                    Text("Create a playlist or import one using its link.")
+                        .font(.satoshi(size: 12)).foregroundStyle(.secondary)
+                    Button("Create Playlist") { showCreateDialog = true }
+                        .buttonStyle(.bordered).padding(.top, 4)
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AudiaTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+                .padding(.horizontal, 24)
+            }
 
             ForEach(playlists, id: \.id) { playlist in
                 playlistRow(playlist: playlist)

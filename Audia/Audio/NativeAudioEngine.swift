@@ -9,6 +9,7 @@
 //  rate without pitch shift.
 //
 
+import CoreAudio
 import AudioToolbox
 import AVFoundation
 import Foundation

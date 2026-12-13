@@ -454,7 +454,7 @@ struct PlaylistDetailView: View {
                     barProgress = newProgress
                 }
             }
-            .ignoresSafeArea(edges: .top)
+            .mobileHeroSafeArea()
             .toolbar(.hidden, for: .navigationBar)
 
             customTopBar
@@ -601,14 +601,15 @@ struct PlaylistDetailView: View {
                 } label: {
                     ZStack {
                         Image(systemName: "ellipsis")
-                            .font(.satoshi(size: 16, weight: .semibold))
+                            .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .semibold))
                             .foregroundStyle(AudiaTheme.textPrimary)
                     }
-                    .frame(width: 40, height: 40)
+                    .frame(width: PlatformCapabilities.usesDesktopLayout ? 34 : 40, height: PlatformCapabilities.usesDesktopLayout ? 34 : 40)
+                    .contentShape(Circle())
                     .audiaGlassCircle(isActive: false)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
                 }
+                .menuIndicator(.hidden)
+                .buttonStyle(BouncyScaleButtonStyle(scale: 0.92))
                 .accessibilityLabel("Playlist options")
             }
         }
@@ -622,13 +623,12 @@ struct PlaylistDetailView: View {
         Button(action: action, label: {
             ZStack {
                 Image(systemName: systemName)
-                    .font(.satoshi(size: 16, weight: .semibold))
+                    .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .semibold))
                     .foregroundStyle(AudiaTheme.textPrimary)
             }
-            .frame(width: 40, height: 40)
+            .frame(width: PlatformCapabilities.usesDesktopLayout ? 34 : 40, height: PlatformCapabilities.usesDesktopLayout ? 34 : 40)
+            .contentShape(Circle())
             .audiaGlassCircle(isActive: false)
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
         })
         .buttonStyle(BouncyScaleButtonStyle(scale: 0.92))
         .accessibilityLabel(accessibilityLabel)
@@ -653,9 +653,9 @@ struct PlaylistDetailView: View {
                         Task { await toggleBookmark(for: playlist) }
                     } label: {
                         Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
-                            .font(.satoshi(size: 16, weight: .semibold))
+                            .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .semibold))
                             .foregroundStyle(isSaved ? AudiaTheme.primary : AudiaTheme.textPrimary)
-                            .frame(width: 40, height: 40)
+                            .frame(width: PlatformCapabilities.usesDesktopLayout ? 34 : 40, height: PlatformCapabilities.usesDesktopLayout ? 34 : 40)
                             .contentShape(Circle())
                             .audiaGlassCircle()
                     }
@@ -773,7 +773,11 @@ struct PlaylistDetailView: View {
 
     @ViewBuilder
     private func header(for playlist: PlaylistDetailInfo) -> some View {
-        if horizontalSizeClass == .regular {
+        if PlatformCapabilities.usesDesktopLayout {
+            DesktopCollectionHeader(title: playlist.title, kind: "PLAYLIST") {
+                bannerArtwork(for: playlist, size: CGSize(width: 120, height: 120))
+            }
+        } else if horizontalSizeClass == .regular {
             GeometryReader { proxy in
                 headerBanner(
                     for: playlist,
@@ -1098,7 +1102,7 @@ struct AddSongToPlaylistView: View {
                         ForEach(filteredSongs, id: \.id) { song in
                             HStack(spacing: 12) {
                                 AsyncImageView(url: song.thumbnailUrl)
-                                    .frame(width: 40, height: 40)
+                                    .frame(width: PlatformCapabilities.usesDesktopLayout ? 30 : 40, height: PlatformCapabilities.usesDesktopLayout ? 30 : 40)
                                     .clipShape(RoundedRectangle(cornerRadius: 4))
 
                                 VStack(alignment: .leading, spacing: 2) {
@@ -1273,7 +1277,7 @@ private struct PlaylistDownloadAllButton: View {
             ZStack {
                 if allDownloaded {
                     Image(systemName: "arrow.down")
-                        .font(.satoshi(size: 16, weight: .semibold))
+                        .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .semibold))
                         .foregroundStyle(AudiaTheme.textSecondary.opacity(0.4))
                 } else if s.downloading {
                     Circle()
@@ -1290,11 +1294,11 @@ private struct PlaylistDownloadAllButton: View {
                         .foregroundStyle(AudiaTheme.textPrimary)
                 } else {
                     Image(systemName: "arrow.down")
-                        .font(.satoshi(size: 16, weight: .semibold))
+                        .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .semibold))
                         .foregroundStyle(AudiaTheme.textPrimary)
                 }
             }
-            .frame(width: 40, height: 40)
+            .frame(width: PlatformCapabilities.usesDesktopLayout ? 30 : 40, height: PlatformCapabilities.usesDesktopLayout ? 30 : 40)
             .contentShape(Circle())
             .audiaGlassCircle()
         }

@@ -17,53 +17,7 @@ python3 "$WORKING_LOCATION/scripts/generate_localizations.py"
 # distinct from MPVKit's `Lib*` frameworks even on a case-insensitive filesystem.
 # This renames the xcframework folder, the inner framework, the binary, the
 # Info.plist CFBundleExecutable, and every cross install-name reference
-rename_ffmpegkit_frameworks() {
-    local xcf="$FFMPEG_KIT_XCF"
-    local prefix="fk_"
-    local libs=(libavcodec libavdevice libavfilter libavformat libavutil libswresample libswscale)
-    for l in "${libs[@]}"; do
-        local new="${prefix}${l}"
-        local xc="$xcf/$l.xcframework"
-        [ -d "$xc" ] || continue
-        mv "$xc" "$xcf/$new.xcframework"
-        local xcnew="$xcf/$new.xcframework"
-        # Keep the xcframework manifest in sync with the renamed inner framework
-        # Note: $new.framework contains $l.framework as a substring, so we must
-        # patch LibraryPath (.../l.framework) before BinaryPath (.../l.framework/l)
-        # and use a trailing-slash pattern for the binary name to avoid re-matching
-        local xpl="$xcnew/Info.plist"
-        if [ -f "$xpl" ]; then
-            sed -i '' -e "s#$l\.framework#$new.framework#g" -e "s#/$l#/$new#g" "$xpl"
-        fi
-        find "$xcnew" -type d -name "$l.framework" | while read -r fw; do
-            local parent
-            parent="$(dirname "$fw")"
-            mv "$fw" "$parent/$new.framework"
-            local bin="$parent/$new.framework/$l"
-            [ -f "$bin" ] || continue
-            mv "$bin" "$parent/$new.framework/$new"
-            local newbin="$parent/$new.framework/$new"
-            /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable $new" "$parent/$new.framework/Info.plist" 2>/dev/null || true
-            chmod +w "$newbin"
-            install_name_tool -id "@rpath/$new.framework/$new" "$newbin" 2>/dev/null || true
-        done
-    done
-    # Rewrite cross-references across every ffmpeg-kit Mach-O binary
-    local allbins=()
-    while IFS= read -r -d '' b; do allbins+=("$b"); done < <(find "$xcf" -type f -path "*.framework/*" \( -name "fk_*" -o -name "ffmpegkit" \) -print0)
-    for old in "${libs[@]}"; do
-        local new="${prefix}${old}"
-        local oldpath="@rpath/$old.framework/$old"
-        local newpath="@rpath/$new.framework/$new"
-        for b in "${allbins[@]}"; do
-            if file "$b" 2>/dev/null | grep -q "Mach-O"; then
-                chmod +w "$b"
-                install_name_tool -change "$oldpath" "$newpath" "$b" 2>/dev/null || true
-            fi
-        done
-    done
-    echo "Renamed ffmpeg-kit frameworks with '${prefix}' prefix."
-}
+source "$WORKING_LOCATION/scripts/ffmpeg_frameworks.sh"
 # Remove any stray extra Mach-O binary inside a framework (e.g. a leftover
 # capitalized duplicate such as Ffmpegkit next to ffmpegkit). iOS/isideload expect
 # exactly one executable per framework matching CFBundleExecutable

@@ -501,7 +501,7 @@ struct PodcastDetailView: View {
                     scrollBarState.progress = newProgress
                 }
             }
-            .ignoresSafeArea(edges: .top)
+            .mobileHeroSafeArea()
             .toolbar(.hidden, for: .navigationBar)
 
             PodcastShowTopBar(
@@ -642,7 +642,11 @@ struct PodcastDetailView: View {
 
     @ViewBuilder
     private func heroHeader(for podcast: PodcastDetailInfo) -> some View {
-        if horizontalSizeClass == .regular {
+        if PlatformCapabilities.usesDesktopLayout {
+            DesktopCollectionHeader(title: podcast.title, kind: "PODCAST") {
+                AsyncImageView(url: podcast.thumbnailUrl).scaledToFill()
+            }
+        } else if horizontalSizeClass == .regular {
             GeometryReader { proxy in
                 heroBanner(
                     for: podcast,
@@ -948,9 +952,9 @@ private struct PodcastShowTopBar: View {
                 onBack()
             } label: {
                 Image(systemName: "chevron.left")
-                    .font(.satoshi(size: 16, weight: .semibold))
+                    .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .semibold))
                     .foregroundStyle(AudiaTheme.textPrimary)
-                    .frame(width: 40, height: 40)
+                    .frame(width: PlatformCapabilities.usesDesktopLayout ? 30 : 40, height: PlatformCapabilities.usesDesktopLayout ? 30 : 40)
                     .contentShape(Circle())
                     .audiaGlassCircle(isActive: false, isInteractive: true)
             }
@@ -978,9 +982,9 @@ private struct PodcastShowTopBar: View {
                     onMore()
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.satoshi(size: 16, weight: .semibold))
+                        .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .semibold))
                         .foregroundStyle(AudiaTheme.textPrimary)
-                        .frame(width: 40, height: 40)
+                        .frame(width: PlatformCapabilities.usesDesktopLayout ? 30 : 40, height: PlatformCapabilities.usesDesktopLayout ? 30 : 40)
                         .contentShape(Circle())
                         .audiaGlassCircle(isActive: false, isInteractive: true)
                 }

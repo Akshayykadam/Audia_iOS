@@ -12,6 +12,14 @@ struct SettingsIconLabel: View {
     var textColor: Color = AudiaTheme.textPrimary
 
     var body: some View {
+        #if targetEnvironment(macCatalyst)
+        HStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 14)).foregroundStyle(iconColor)
+                .frame(width: 20)
+            Text(LocalizedStringKey(title)).foregroundStyle(textColor)
+                .font(.satoshi(size: 13, weight: .medium))
+        }
+        #else
         Label {
             Text(LocalizedStringKey(title))
                 .foregroundStyle(textColor)
@@ -19,7 +27,8 @@ struct SettingsIconLabel: View {
             Image(systemName: icon)
                 .foregroundStyle(iconColor)
         }
-        .font(.satoshi(size: 16, weight: .medium))
+        .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .medium))
+        #endif
     }
 }
 
@@ -63,7 +72,7 @@ struct SettingsToggleRow: View {
                 SettingsIconLabel(title: title, icon: icon)
             } else {
                 Text(LocalizedStringKey(title))
-                    .font(.satoshi(size: 16, weight: .medium))
+                    .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .medium))
                     .foregroundStyle(AudiaTheme.textPrimary)
             }
         }
@@ -95,11 +104,11 @@ struct SettingsPickerRow<T: SettingsOption>: View {
                 SettingsIconLabel(title: title, icon: icon)
             } else {
                 Text(LocalizedStringKey(title))
-                    .font(.satoshi(size: 16, weight: .medium))
+                    .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .medium))
                     .foregroundStyle(AudiaTheme.textPrimary)
             }
         }
-        .font(.satoshi(size: 16, weight: .medium))
+        .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .medium))
         .id(settings.accentName)
         .tint(AudiaTheme.primary)
     }
@@ -138,7 +147,7 @@ struct SettingsStepperRow: View {
             } else {
                 HStack(spacing: 0) {
                     Text(LocalizedStringKey(title))
-                        .font(.satoshi(size: 16, weight: .medium))
+                        .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .medium))
                         .foregroundStyle(AudiaTheme.textPrimary)
                     Text(": \(format(value))")
                         .font(.satoshi(size: 15, weight: .regular))

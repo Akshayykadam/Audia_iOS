@@ -67,7 +67,23 @@ public extension Font {
         case .caption2: size = 12.5
         @unknown default: size = 17
         }
+        #if targetEnvironment(macCatalyst)
+        let desktopSize: CGFloat
+        switch style {
+        case .largeTitle: desktopSize = 28
+        case .title: desktopSize = 24
+        case .title2: desktopSize = 20
+        case .title3: desktopSize = 17
+        case .headline: desktopSize = 15
+        case .body, .callout: desktopSize = 14
+        case .subheadline: desktopSize = 13
+        case .footnote: desktopSize = 12
+        default: desktopSize = 11
+        }
+        return .custom(weight.satoshiFontName(italic: italic), size: desktopSize, relativeTo: style)
+        #else
         return .custom(weight.satoshiFontName(italic: italic), size: size, relativeTo: style)
+        #endif
     }
 
     // High-level semantic typography styles
@@ -319,13 +335,18 @@ public struct AmoledToggleStyle: ToggleStyle {
 
     public init() {}
     public func makeBody(configuration: Configuration) -> some View {
+        let isMac = PlatformCapabilities.usesDesktopLayout
+        let trackW: CGFloat = isMac ? 40 : 48
+        let trackH: CGFloat = isMac ? 24 : 28
+        let knobSize: CGFloat = isMac ? 18 : 22
+
         HStack {
             configuration.label
             Spacer()
             ZStack(alignment: configuration.isOn ? .trailing : .leading) {
                 Capsule()
                     .fill(configuration.isOn ? AudiaTheme.primary : AudiaTheme.surfaceVariant)
-                    .frame(width: 48, height: 28)
+                    .frame(width: trackW, height: trackH)
                     .overlay(
                         Capsule()
                             .strokeBorder(configuration.isOn ? Color.clear : AudiaTheme.surfaceBorder, lineWidth: 1)
@@ -333,7 +354,7 @@ public struct AmoledToggleStyle: ToggleStyle {
 
                 Circle()
                     .fill(configuration.isOn ? AudiaTheme.onPrimary : (colorScheme == .light ? AudiaTheme.textSecondary : Color.white))
-                    .frame(width: 22, height: 22)
+                    .frame(width: knobSize, height: knobSize)
                     .padding(.horizontal, 3)
             }
             .animation(.spring(response: 0.25, dampingFraction: 0.8), value: configuration.isOn)

@@ -125,7 +125,7 @@ struct DownloadsView: View {
                 barProgress = newProgress
             }
         }
-        .ignoresSafeArea(edges: .top)
+        .mobileHeroSafeArea()
     }
 
     private var customTopBar: some View {
@@ -133,12 +133,12 @@ struct DownloadsView: View {
             Button(action: { dismiss() }) {
                 ZStack {
                     Image(systemName: "chevron.left")
-                        .font(.satoshi(size: 16, weight: .semibold))
+                        .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .semibold))
                         .foregroundStyle(AudiaTheme.textPrimary)
                 }
-                .frame(width: 40, height: 40)
+                .frame(width: PlatformCapabilities.usesDesktopLayout ? 30 : 40, height: PlatformCapabilities.usesDesktopLayout ? 30 : 40)
                 .audiaGlassCircle(isActive: false)
-                .frame(width: 44, height: 44)
+                .frame(width: PlatformCapabilities.usesDesktopLayout ? 34 : 44, height: PlatformCapabilities.usesDesktopLayout ? 34 : 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -155,12 +155,12 @@ struct DownloadsView: View {
             Button(action: { showMoreSheet = true }) {
                 ZStack {
                     Image(systemName: "ellipsis")
-                        .font(.satoshi(size: 16, weight: .semibold))
+                        .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .semibold))
                         .foregroundStyle(AudiaTheme.textPrimary)
                 }
-                .frame(width: 40, height: 40)
+                .frame(width: PlatformCapabilities.usesDesktopLayout ? 30 : 40, height: PlatformCapabilities.usesDesktopLayout ? 30 : 40)
                 .audiaGlassCircle(isActive: false)
-                .frame(width: 44, height: 44)
+                .frame(width: PlatformCapabilities.usesDesktopLayout ? 34 : 44, height: PlatformCapabilities.usesDesktopLayout ? 34 : 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -175,7 +175,15 @@ struct DownloadsView: View {
 
     @ViewBuilder
     private var headerBannerSection: some View {
-        if horizontalSizeClass == .regular {
+        if PlatformCapabilities.usesDesktopLayout {
+            DesktopCollectionHeader(title: "Downloads", kind: "YOUR LIBRARY") {
+                LinearGradient(colors: [.teal, .blue.opacity(0.65)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .overlay {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 42, weight: .medium)).foregroundStyle(.white)
+                    }
+            }
+        } else if horizontalSizeClass == .regular {
             GeometryReader { proxy in
                 headerBanner(size: CGSize(width: proxy.size.width, height: Self.iPadBannerHeight))
             }
@@ -270,8 +278,8 @@ struct DownloadsView: View {
             ForEach(Array(songs.enumerated()), id: \.element.videoId) { index, song in
                 SongRowView(
                     song: song,
-                    artSize: 48,
-                    artRadius: 8,
+                    artSize: PlatformCapabilities.usesDesktopLayout ? 36 : 48,
+                    artRadius: PlatformCapabilities.usesDesktopLayout ? 5 : 8,
                     onTap: { playSong(song) },
                     onNavigate: { pendingRoute = $0 }
                 )

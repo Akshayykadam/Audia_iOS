@@ -96,6 +96,7 @@ struct SearchView: View {
     /// Search field + sort menu pinned above the filter chips.
     private var searchTopBar: some View {
         HStack(spacing: 10) {
+            if !PlatformCapabilities.usesDesktopLayout || isPushed {
             Button {
                 Haptics.light()
                 fieldFocused = false
@@ -111,14 +112,15 @@ struct SearchView: View {
                 }
             } label: {
                 Image(systemName: "chevron.left")
-                    .font(.satoshi(size: 16, weight: .semibold))
+                    .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .semibold))
                     .foregroundStyle(AudiaTheme.textPrimary)
-                    .frame(width: 40, height: 40)
+                    .frame(width: PlatformCapabilities.usesDesktopLayout ? 30 : 40, height: PlatformCapabilities.usesDesktopLayout ? 30 : 40)
                     .contentShape(Circle())
                     .audiaGlassCircle()
             }
             .buttonStyle(BouncyScaleButtonStyle(scale: 0.9))
             .accessibilityLabel("Back")
+            }
 
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
@@ -133,19 +135,21 @@ struct SearchView: View {
                     Button {
                         viewModel.fieldText = ""
                     } label: {
-                        Image(systemName: "xmark")
-                            .font(.satoshi(size: 14.5, weight: .bold))
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: PlatformCapabilities.usesDesktopLayout ? 15 : 17, weight: .medium))
                             .foregroundStyle(AudiaTheme.textSecondary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(BouncyScaleButtonStyle(scale: 0.88))
                     .accessibilityLabel("Clear search")
                 }
             }
             .padding(.horizontal, 14)
-            .frame(height: 40)
-            .audiaGlassCapsule()
+            .frame(height: PlatformCapabilities.usesDesktopLayout ? 36 : 40)
+            .audiaGlassCapsule(isInteractive: false)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, DesignTokens.screenHPadding)
         .padding(.vertical, 8)
         .background(alignment: .top) {
             AudiaTopFadeScrim()
@@ -394,7 +398,7 @@ struct SearchView: View {
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 12) {
                 Text("Recently searched")
-                    .font(.satoshi(size: 18, weight: .bold))
+                    .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 14 : 18, weight: .bold))
                     .foregroundStyle(AudiaTheme.textPrimary)
 
                 Spacer()
@@ -460,14 +464,11 @@ struct SearchView: View {
     }
 
     private var moodsBrowseSection: some View {
-        let columns = [
-            GridItem(.flexible(), spacing: 10),
-            GridItem(.flexible(), spacing: 10)
-        ]
+        let columns = DesktopLayout.moodColumns
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center) {
                 Text("Browse Moods & Genres")
-                    .font(.satoshi(size: 18.5, weight: .bold))
+                    .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 16 : 18.5, weight: .bold))
                     .foregroundStyle(AudiaTheme.textPrimary)
 
                 Spacer()
@@ -478,7 +479,7 @@ struct SearchView: View {
                         AppRouter.shared.open(.allMoods(viewModel.moods))
                     } label: {
                         Text("See All")
-                            .font(.satoshi(size: 13.5, weight: .semibold))
+                            .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 12 : 13.5, weight: .semibold))
                             .foregroundStyle(AudiaTheme.textSecondary)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)

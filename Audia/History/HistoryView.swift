@@ -70,9 +70,9 @@ struct HistoryScreenView: View {
                 }
             } label: {
                 Image(systemName: isSelecting ? "xmark" : "chevron.left")
-                    .font(.satoshi(size: 16, weight: .semibold))
+                    .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 14 : 16, weight: .semibold))
                     .foregroundStyle(AudiaTheme.textPrimary)
-                    .frame(width: 40, height: 40)
+                    .frame(width: PlatformCapabilities.usesDesktopLayout ? 34 : 40, height: PlatformCapabilities.usesDesktopLayout ? 34 : 40)
                     .contentShape(Circle())
                     .audiaGlassCircle()
             }
@@ -80,11 +80,11 @@ struct HistoryScreenView: View {
             .accessibilityLabel(isSelecting ? "Cancel selection" : "Back")
 
             Text(isSelecting ? "\(selectedEvents.count) selected" : "History")
-                .font(.satoshi(size: 20, weight: .bold))
+                .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 17 : 20, weight: .bold))
                 .foregroundStyle(AudiaTheme.textPrimary)
                 .lineLimit(1)
-                .padding(.horizontal, 16)
-                .frame(height: 40)
+                .padding(.horizontal, PlatformCapabilities.usesDesktopLayout ? 14 : 16)
+                .frame(height: PlatformCapabilities.usesDesktopLayout ? 34 : 40)
                 .audiaGlassCapsule(isInteractive: false)
 
             Spacer()
@@ -134,10 +134,10 @@ struct HistoryScreenView: View {
                         isSelecting = true
                     } label: {
                         Text("Select")
-                            .font(.satoshi(size: 14, weight: .semibold))
+                            .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 14, weight: .semibold))
                             .foregroundStyle(AudiaTheme.textPrimary)
                             .padding(.horizontal, 14)
-                            .frame(height: 40)
+                            .frame(height: PlatformCapabilities.usesDesktopLayout ? 34 : 40)
                             .contentShape(Capsule())
                             .audiaGlassCapsule()
                     }
@@ -145,7 +145,7 @@ struct HistoryScreenView: View {
                 }
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, DesignTokens.screenHPadding)
         .padding(.vertical, 8)
         .background(alignment: .top) {
             AudiaTopFadeScrim()
@@ -175,8 +175,9 @@ struct HistoryScreenView: View {
                 Section {
                     ForEach(section.entries, id: \.event) { entry in
                         localRow(entry)
-                            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                            .listRowInsets(EdgeInsets(top: 0, leading: PlatformCapabilities.usesDesktopLayout ? 8 : 0, bottom: 0, trailing: PlatformCapabilities.usesDesktopLayout ? 8 : 0))
                             .listRowSeparator(.hidden)
+                            .listRowBackground(PlatformCapabilities.usesDesktopLayout ? Color.clear : nil)
                     }
                 } header: {
                     Text(LocalizedStringKey(section.title))

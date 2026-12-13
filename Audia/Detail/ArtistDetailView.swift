@@ -302,7 +302,7 @@ struct ArtistDetailView: View {
                     barProgress = newProgress
                 }
             }
-            .ignoresSafeArea(edges: .top)
+            .mobileHeroSafeArea()
             .toolbar(.hidden, for: .navigationBar)
             .task {
                 guard viewModel.isLoading else { return }
@@ -370,12 +370,12 @@ struct ArtistDetailView: View {
         Button(action: action, label: {
             ZStack {
                 Image(systemName: systemName)
-                    .font(.satoshi(size: 16, weight: .semibold))
+                    .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .semibold))
                     .foregroundStyle(fadedColor == .primary ? AudiaTheme.textPrimary : fadedColor)
             }
-            .frame(width: 40, height: 40)
+            .frame(width: PlatformCapabilities.usesDesktopLayout ? 30 : 40, height: PlatformCapabilities.usesDesktopLayout ? 30 : 40)
             .audiaGlassCircle(isActive: false)
-            .frame(width: 44, height: 44)
+            .frame(width: PlatformCapabilities.usesDesktopLayout ? 34 : 44, height: PlatformCapabilities.usesDesktopLayout ? 34 : 44)
             .contentShape(Rectangle())
         })
         .buttonStyle(BouncyScaleButtonStyle(scale: 0.92))
@@ -446,7 +446,39 @@ struct ArtistDetailView: View {
 
     @ViewBuilder
     private func header(for artist: ArtistDetailInfo) -> some View {
-        if horizontalSizeClass == .regular {
+        if PlatformCapabilities.usesDesktopLayout {
+            VStack(alignment: .leading, spacing: 0) {
+                DesktopCollectionHeader(title: artist.name, kind: "ARTIST") {
+                    AsyncImageView(url: artist.thumbnailUrl).scaledToFill()
+                }
+
+                if !artist.songs.isEmpty {
+                    HStack(spacing: 10) {
+                        Button { handlePlayAction(artist) } label: {
+                            Label(isPlayingCurrentArtist ? "Pause" : "Play", systemImage: isPlayingCurrentArtist ? "pause.fill" : "play.fill")
+                                .font(.satoshi(size: 13, weight: .semibold))
+                                .foregroundStyle(AudiaTheme.onPrimary)
+                                .padding(.horizontal, 18)
+                                .frame(height: 36)
+                                .background(AudiaTheme.primary, in: Capsule())
+                        }
+                        .buttonStyle(BouncyScaleButtonStyle(scale: 0.94))
+
+                        Button { shufflePlay(artist) } label: {
+                            Label("Shuffle", systemImage: "shuffle")
+                                .font(.satoshi(size: 13, weight: .semibold))
+                                .foregroundStyle(AudiaTheme.textPrimary)
+                                .padding(.horizontal, 16)
+                                .frame(height: 36)
+                                .audiaGlassCapsule(isInteractive: true)
+                        }
+                        .buttonStyle(BouncyScaleButtonStyle(scale: 0.94))
+                    }
+                    .padding(.horizontal, DesignTokens.screenHPadding)
+                    .padding(.bottom, 8)
+                }
+            }
+        } else if horizontalSizeClass == .regular {
             GeometryReader { proxy in
                 headerBanner(
                     for: artist,
@@ -532,49 +564,53 @@ struct ArtistDetailView: View {
 
     @ViewBuilder
     private func songsSection(songs: [SongItem]) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(LocalizedStringKey("Songs"))
                 .font(.satoshi(.title2))
                 .fontWeight(.bold)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, DesignTokens.screenHPadding)
                 .padding(.top, 20)
 
-            ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
-                                Button(action: { playSong(song) }, label: {
-                    HStack(spacing: 12) {
-                        AsyncImageView(url: song.thumbnailUrl)
-                            .frame(width: 40, height: 40)
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
+            VStack(spacing: 0) {
+                ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
+                    Button(action: { playSong(song) }, label: {
+                        HStack(spacing: 12) {
+                            AsyncImageView(url: song.thumbnailUrl)
+                                .frame(width: PlatformCapabilities.usesDesktopLayout ? 38 : 40, height: PlatformCapabilities.usesDesktopLayout ? 38 : 40)
+                                .clipShape(RoundedRectangle(cornerRadius: PlatformCapabilities.usesDesktopLayout ? 9 : 4, style: .continuous))
 
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(song.title)
-                                .font(.satoshi(.subheadline))
-                                .fontWeight(.medium)
-                                .foregroundColor(.primary)
-                                .lineLimit(1)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(song.title)
+                                    .font(.satoshi(.subheadline))
+                                    .fontWeight(.medium)
+                                    .foregroundColor(.primary)
+                                    .lineLimit(1)
 
-                            Text(song.artists.map(\.name).joined(separator: ", "))
+                                Text(song.artists.map(\.name).joined(separator: ", "))
+                                    .font(.satoshi(.caption))
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                            }
+
+                            Spacer()
+
+                            Text(song.duration.formattedDuration)
                                 .font(.satoshi(.caption))
-                                .foregroundColor(.secondary)
-                                .lineLimit(1)
+                                .foregroundStyle(AudiaTheme.textSecondary)
                         }
+                        .padding(.horizontal, PlatformCapabilities.usesDesktopLayout ? 12 : 16)
+                        .padding(.vertical, PlatformCapabilities.usesDesktopLayout ? 8 : 6)
+                    })
+                    .buttonStyle(SongRowButtonStyle())
 
-                        Spacer()
-
-                        Text(song.duration.formattedDuration)
-                            .font(.satoshi(.caption))
-                            .foregroundStyle(AudiaTheme.textSecondary)
+                    if index < songs.count - 1 {
+                        Divider()
+                            .opacity(PlatformCapabilities.usesDesktopLayout ? 0.35 : 1.0)
+                            .padding(.leading, PlatformCapabilities.usesDesktopLayout ? 62 : 72)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
-                })
-                .buttonStyle(.plain)
-
-                if index < songs.count - 1 {
-                    Divider()
-                        .padding(.leading, 72)
                 }
             }
+            .padding(.horizontal, PlatformCapabilities.usesDesktopLayout ? 12 : 0)
         }
     }
 
@@ -692,14 +728,14 @@ struct ArtistDetailView: View {
             Text(LocalizedStringKey(title))
                 .font(.satoshi(.title2))
                 .fontWeight(.bold)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, DesignTokens.screenHPadding)
                 .padding(.top, 24)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: spacing) {
                     content()
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, DesignTokens.screenHPadding)
             }
         }
         .padding(.bottom, 8)

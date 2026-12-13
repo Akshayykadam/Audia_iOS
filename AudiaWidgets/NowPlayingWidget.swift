@@ -428,7 +428,7 @@ public struct AudiaNowPlayingWidgetLegacy: Widget {
 
 // MARK: - Live Activity & Dynamic Island Widget
 
-#if canImport(ActivityKit)
+#if canImport(ActivityKit) && !targetEnvironment(macCatalyst)
 import ActivityKit
 
 @available(iOS 16.1, *)

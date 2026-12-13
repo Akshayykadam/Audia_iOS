@@ -54,6 +54,7 @@ struct ContentSettingsView: View {
                 Text("When off, searches and playback are not recorded locally.")
             }
 
+            #if !targetEnvironment(macCatalyst)
             Section {
                 HStack {
                     Label("Spotify Client ID", systemImage: "key.fill")
@@ -90,6 +91,7 @@ struct ContentSettingsView: View {
             } footer: {
                 Text("Choose which library sections sync from your YouTube Music account.")
             }
+            #endif
         }
         .navigationTitle("Content")
         .navigationBarTitleDisplayMode(.inline)

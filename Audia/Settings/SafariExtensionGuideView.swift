@@ -10,6 +10,18 @@ struct SafariExtensionGuideView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        #if targetEnvironment(macCatalyst)
+        List {
+            Section("Open a music link") {
+                Text("Choose File → Open Music Link to paste a YouTube or Audia link. No account is required.")
+                Text("You can also open audia:// links from a browser or another app.")
+            }
+            Section("Browser extensions") {
+                Text("The Safari and share extensions may be unavailable in this locally signed GitHub build. Use Open Music Link from the File menu when an extension is not available.")
+            }
+        }
+        .navigationTitle("Opening Links")
+        #else
         List {
             Section {
                 VStack(alignment: .leading, spacing: 10) {
@@ -145,6 +157,7 @@ struct SafariExtensionGuideView: View {
         .navigationBarTitleDisplayMode(.inline)
         .appListBottomClearance()
         .miniPlayerTracksScroll()
+        #endif
     }
 
     private func instructionRow(step: String, title: String, detail: String) -> some View {

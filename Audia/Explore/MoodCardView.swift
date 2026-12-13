@@ -10,13 +10,14 @@ import SwiftUI
 struct MoodCardView: View {
     let mood: MoodItem
     var thumbnailUrl: String? = nil
+    @State private var isHovered = false
 
     var body: some View {
         let color = resolvedColor
         let iconName = resolvedIcon
 
         Color.clear
-            .frame(height: 104)
+            .frame(height: PlatformCapabilities.usesDesktopLayout ? 112 : 104)
             .background(
                 LinearGradient(
                     colors: [color, color.opacity(0.82)],
@@ -51,7 +52,7 @@ struct MoodCardView: View {
             }
             .overlay(alignment: .bottomLeading) {
                 Text(LocalizedStringKey(mood.title))
-                    .font(.satoshi(size: 16, weight: .bold))
+                    .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 14 : 16, weight: .bold))
                     .foregroundStyle(.white)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
@@ -66,6 +67,15 @@ struct MoodCardView: View {
                     .strokeBorder(.white.opacity(0.14), lineWidth: 0.5)
                     .allowsHitTesting(false)
             )
+            .onHover { isHovered = $0 }
+            .overlay {
+                if PlatformCapabilities.usesDesktopLayout && isHovered {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.45), lineWidth: 1)
+                }
+            }
+            .scaleEffect(PlatformCapabilities.usesDesktopLayout && isHovered ? 1.02 : 1.0)
+            .shadow(color: .black.opacity(PlatformCapabilities.usesDesktopLayout && isHovered ? 0.22 : 0.0), radius: 12, y: 4)
+            .animation(.spring(response: 0.26, dampingFraction: 0.78), value: isHovered)
     }
 
     // MARK: - Color Resolution
@@ -206,7 +216,7 @@ struct MoodCardView: View {
 struct SpringPressButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.95 : 1.0)
+            .scaleEffect(configuration.isPressed ? (PlatformCapabilities.usesDesktopLayout ? 0.985 : 0.95) : 1.0)
             .opacity(configuration.isPressed ? 0.85 : 1.0)
             .animation(.spring(response: 0.22, dampingFraction: 0.72), value: configuration.isPressed)
     }

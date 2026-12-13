@@ -157,9 +157,15 @@ struct AudiaGlassCardModifier: ViewModifier {
             if colorScheme == .dark {
                 content
                     .glassEffect(
-                        .regular.tint(Color.black.opacity(0.68)).interactive(isInteractive),
+                        .regular.tint(Color.black.opacity(PlatformCapabilities.usesDesktopLayout ? 0.28 : 0.68)).interactive(isInteractive),
                         in: shape
                     )
+                    .overlay {
+                        if PlatformCapabilities.usesDesktopLayout {
+                            shape.strokeBorder(Color.white.opacity(0.11), lineWidth: 0.75)
+                                .allowsHitTesting(false)
+                        }
+                    }
             } else {
                 content
                     .glassEffect(
@@ -197,13 +203,19 @@ struct AudiaGlassCapsuleModifier: ViewModifier {
                     )
             } else if colorScheme == .dark {
                 let darkTint = isActive
-                    ? Color.black.opacity(0.42)
-                    : Color.black.opacity(0.72)
+                    ? (PlatformCapabilities.usesDesktopLayout ? Color.white.opacity(0.14) : Color.black.opacity(0.42))
+                    : Color.black.opacity(PlatformCapabilities.usesDesktopLayout ? 0.28 : 0.72)
                 content
                     .glassEffect(
                         .regular.tint(darkTint).interactive(isInteractive),
                         in: .capsule
                     )
+                    .overlay {
+                        if PlatformCapabilities.usesDesktopLayout {
+                            Capsule().strokeBorder(Color.white.opacity(isActive ? 0.22 : 0.12), lineWidth: 0.75)
+                                .allowsHitTesting(false)
+                        }
+                    }
             } else {
                 let lightTint = Color.black.opacity(0.14)
                 content
@@ -252,13 +264,19 @@ struct AudiaGlassCircleModifier: ViewModifier {
                     )
             } else if colorScheme == .dark {
                 let darkTint = isActive
-                    ? Color.black.opacity(0.42)
-                    : Color.black.opacity(0.72)
+                    ? (PlatformCapabilities.usesDesktopLayout ? Color.white.opacity(0.14) : Color.black.opacity(0.42))
+                    : Color.black.opacity(PlatformCapabilities.usesDesktopLayout ? 0.28 : 0.72)
                 content
                     .glassEffect(
                         .regular.tint(darkTint).interactive(isInteractive),
                         in: .circle
                     )
+                    .overlay {
+                        if PlatformCapabilities.usesDesktopLayout {
+                            Circle().strokeBorder(Color.white.opacity(isActive ? 0.22 : 0.12), lineWidth: 0.75)
+                                .allowsHitTesting(false)
+                        }
+                    }
             } else {
                 let lightTint = Color.black.opacity(0.14)
                 content
@@ -351,29 +369,50 @@ struct AudiaTopFadeScrim: View {
     var translucent: Bool = false
     var opacity: Double = 1.0
 
+    @ViewBuilder
     var body: some View {
-        LinearGradient(
-            stops: translucent
-                ? [
-                    .init(color: AudiaTheme.background.opacity(0.90), location: 0.0),
-                    .init(color: AudiaTheme.background.opacity(0.72), location: 0.48),
-                    .init(color: AudiaTheme.background.opacity(0.35), location: 0.78),
-                    .init(color: AudiaTheme.background.opacity(0), location: 1.0)
-                ]
-                : [
-                    .init(color: AudiaTheme.background, location: 0.0),
-                    .init(color: AudiaTheme.background.opacity(0.95), location: 0.50),
-                    .init(color: AudiaTheme.background.opacity(0.62), location: 0.76),
-                    .init(color: AudiaTheme.background.opacity(0.22), location: 0.90),
-                    .init(color: AudiaTheme.background.opacity(0), location: 1.0)
-                ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-        .frame(height: height)
-        .opacity(opacity)
-        .ignoresSafeArea(edges: .top)
-        .allowsHitTesting(false)
+        if PlatformCapabilities.usesDesktopLayout {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .white, location: 0.0),
+                            .init(color: .white.opacity(0.65), location: 0.48),
+                            .init(color: .clear, location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .frame(height: min(height, 76))
+                .opacity(opacity)
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
+        } else {
+            LinearGradient(
+                stops: translucent
+                    ? [
+                        .init(color: AudiaTheme.background.opacity(0.90), location: 0.0),
+                        .init(color: AudiaTheme.background.opacity(0.72), location: 0.48),
+                        .init(color: AudiaTheme.background.opacity(0.35), location: 0.78),
+                        .init(color: AudiaTheme.background.opacity(0), location: 1.0)
+                    ]
+                    : [
+                        .init(color: AudiaTheme.background, location: 0.0),
+                        .init(color: AudiaTheme.background.opacity(0.95), location: 0.50),
+                        .init(color: AudiaTheme.background.opacity(0.62), location: 0.76),
+                        .init(color: AudiaTheme.background.opacity(0.22), location: 0.90),
+                        .init(color: AudiaTheme.background.opacity(0), location: 1.0)
+                    ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: height)
+            .opacity(opacity)
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
+        }
     }
 }
 
@@ -381,19 +420,38 @@ struct AudiaTopFadeScrim: View {
 struct AudiaBottomFadeScrim: View {
     var height: CGFloat = 120
 
+    @ViewBuilder
     var body: some View {
-        LinearGradient(
-            stops: [
-                .init(color: AudiaTheme.background.opacity(0), location: 0.0),
-                .init(color: AudiaTheme.background.opacity(0.32), location: 0.45),
-                .init(color: AudiaTheme.background.opacity(0.68), location: 0.78),
-                .init(color: AudiaTheme.background.opacity(0.88), location: 1.0)
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-        .frame(height: height)
-        .allowsHitTesting(false)
+        if PlatformCapabilities.usesDesktopLayout {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: .white.opacity(0.65), location: 0.52),
+                            .init(color: .white, location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .frame(height: min(height, 88))
+                .allowsHitTesting(false)
+        } else {
+            LinearGradient(
+                stops: [
+                    .init(color: AudiaTheme.background.opacity(0), location: 0.0),
+                    .init(color: AudiaTheme.background.opacity(0.32), location: 0.45),
+                    .init(color: AudiaTheme.background.opacity(0.68), location: 0.78),
+                    .init(color: AudiaTheme.background.opacity(0.88), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: height)
+            .allowsHitTesting(false)
+        }
     }
 }
 

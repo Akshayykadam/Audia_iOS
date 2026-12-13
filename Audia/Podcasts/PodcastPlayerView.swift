@@ -307,7 +307,7 @@ struct PodcastFullPlayerView: View {
         .background {
             NowPlayingPaneBackground(image: backdropImage, colors: dominantColors)
         }
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, PlatformCapabilities.usesDesktopLayout ? colorScheme : .dark)
     }
 
     @ViewBuilder

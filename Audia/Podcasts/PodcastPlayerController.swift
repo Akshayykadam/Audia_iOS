@@ -255,6 +255,10 @@ final class PodcastPlayerController: ObservableObject {
         startEpisode(episode, resumeOverride: resumeOverride)
     }
 
+    func applyPlayerVolume() {
+        _audioEngine?.setVolume(SettingsStore.shared.playerVolume)
+    }
+
     func togglePlayPause() {
         if currentEpisode == nil { return }
         if currentVideoId == nil, let ep = currentEpisode {

@@ -17,14 +17,14 @@ enum DesignTokens {
 
     // MARK: - Padding
 
-    static let screenHPadding: CGFloat = 16
-    static let rowVPadding: CGFloat = 8
+    static let screenHPadding: CGFloat = PlatformCapabilities.usesDesktopLayout ? 24 : 16
+    static let rowVPadding: CGFloat = PlatformCapabilities.usesDesktopLayout ? 5 : 8
 
     // MARK: - Corner radii
 
-    static let thumbRadius: CGFloat = 12
-    static let cardRadius: CGFloat = 22
-    static let tileRadius: CGFloat = 22
+    static let thumbRadius: CGFloat = PlatformCapabilities.usesDesktopLayout ? 10 : 12
+    static let cardRadius: CGFloat = PlatformCapabilities.usesDesktopLayout ? 18 : 22
+    static let tileRadius: CGFloat = PlatformCapabilities.usesDesktopLayout ? 18 : 22
     static let sheetRadius: CGFloat = 28
 
     // MARK: - Sizes

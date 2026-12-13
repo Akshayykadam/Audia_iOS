@@ -723,6 +723,9 @@ extension PlayerController {
         #if targetEnvironment(simulator)
         mpv_set_option_string(mpv, "hwdec", "no")
         mpv_set_option_string(mpv, "audio-exclusive", "no")
+        #elseif targetEnvironment(macCatalyst)
+        mpv_set_option_string(mpv, "hwdec", "videotoolbox")
+        mpv_set_option_string(mpv, "audio-exclusive", "no")
         #else
         mpv_set_option_string(mpv, "hwdec", "videotoolbox")
         mpv_set_option_string(mpv, "audio-exclusive", "yes")

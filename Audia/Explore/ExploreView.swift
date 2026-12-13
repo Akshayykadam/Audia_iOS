@@ -183,10 +183,7 @@ struct AllMoodsView: View {
         return moods.filter { $0.title.localizedCaseInsensitiveContains(trimmed) }
     }
 
-    private let columns = [
-        GridItem(.flexible(), spacing: 10),
-        GridItem(.flexible(), spacing: 10)
-    ]
+    private var columns: [GridItem] { DesktopLayout.moodColumns }
 
     var body: some View {
         ZStack(alignment: .top) {

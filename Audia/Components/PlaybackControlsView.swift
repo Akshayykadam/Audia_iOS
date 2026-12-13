@@ -28,9 +28,9 @@ struct PlaybackControlsView: View {
             } label: {
                 if compactPlay {
                     Image(systemName: "play.fill")
-                        .font(.satoshi(size: 15, weight: .bold))
+                        .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 15, weight: .bold))
                         .foregroundStyle(AudiaTheme.textPrimary)
-                        .frame(width: 40, height: 40)
+                        .frame(width: PlatformCapabilities.usesDesktopLayout ? 30 : 40, height: PlatformCapabilities.usesDesktopLayout ? 30 : 40)
                         .contentShape(Circle())
                         .audiaGlassCircle()
                 } else {
@@ -38,12 +38,12 @@ struct PlaybackControlsView: View {
                         Image(systemName: "play.fill")
                             .font(.satoshi(size: 14, weight: .bold))
                         Text("Play")
-                            .font(.satoshi(size: 15, weight: .bold))
+                            .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 15, weight: .bold))
                             .lineLimit(1)
                     }
                     .foregroundStyle(AudiaTheme.textPrimary)
                     .padding(.horizontal, 20)
-                    .frame(height: 40)
+                    .frame(height: PlatformCapabilities.usesDesktopLayout ? 30 : 40)
                     .contentShape(Capsule())
                     .audiaGlassCapsule()
                 }
@@ -57,9 +57,9 @@ struct PlaybackControlsView: View {
                     onShuffle()
                 } label: {
                     Image(systemName: "shuffle")
-                        .font(.satoshi(size: 16, weight: .semibold))
+                        .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .semibold))
                         .foregroundStyle(AudiaTheme.textPrimary)
-                        .frame(width: 40, height: 40)
+                        .frame(width: PlatformCapabilities.usesDesktopLayout ? 30 : 40, height: PlatformCapabilities.usesDesktopLayout ? 30 : 40)
                         .contentShape(Circle())
                         .audiaGlassCircle()
                 }
@@ -83,7 +83,7 @@ struct PlaybackControlsView: View {
                     Image(systemName: "ellipsis")
                         .font(.satoshi(size: 17, weight: .semibold))
                         .foregroundStyle(AudiaTheme.textPrimary)
-                        .frame(width: 40, height: 40)
+                        .frame(width: PlatformCapabilities.usesDesktopLayout ? 30 : 40, height: PlatformCapabilities.usesDesktopLayout ? 30 : 40)
                         .contentShape(Circle())
                         .audiaGlassCircle()
                 }

@@ -10,12 +10,19 @@ import SwiftUI
 #if canImport(UIKit)
 import UIKit
 
-final class AppDelegate: NSObject, UIApplicationDelegate {
+final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey : Any]? = nil
     ) -> Bool {
         PlayerController.registerRemoteControlSupport()
+        #if targetEnvironment(macCatalyst)
+        NotificationCenter.default.addObserver(forName: UIScene.didActivateNotification, object: nil, queue: .main) { notification in
+            guard let scene = notification.object as? UIWindowScene else { return }
+            scene.sizeRestrictions?.minimumSize = CGSize(width: 800, height: 560)
+            scene.titlebar?.titleVisibility = .hidden
+        }
+        #endif
         return true
     }
 
@@ -199,7 +206,7 @@ struct AudiaApp: App {
     }
 
     private func ensureDirectories() {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+        let docs = AudiaStorage.dataDirectory
         try? FileManager.default.createDirectory(at: docs.appendingPathComponent("Downloads"), withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: docs.appendingPathComponent("Player"), withIntermediateDirectories: true)
     }

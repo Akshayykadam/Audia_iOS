@@ -9,7 +9,7 @@ import WidgetKit
 #if canImport(UIKit)
 import UIKit
 #endif
-#if canImport(ActivityKit)
+#if canImport(ActivityKit) && !targetEnvironment(macCatalyst)
 import ActivityKit
 #endif
 
@@ -209,7 +209,7 @@ final class WidgetBridge {
 
     func syncLiveActivity(from state: WidgetPlaybackState, artworkData: Data? = nil) {
         guard #available(iOS 16.2, *) else { return }
-        #if canImport(ActivityKit)
+        #if canImport(ActivityKit) && !targetEnvironment(macCatalyst)
         let areEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
         let activeActivities = Activity<AudiaNowPlayingAttributes>.activities.filter { $0.activityState == .active }
         Log.player.info("SYNC_LIVE_ACTIVITY: areEnabled=\(areEnabled) isPlaying=\(state.isPlaying) videoId=\(state.videoId) activeCount=\(activeActivities.count)")
@@ -251,7 +251,7 @@ final class WidgetBridge {
 
     func endLiveActivity() {
         guard #available(iOS 16.2, *) else { return }
-        #if canImport(ActivityKit)
+        #if canImport(ActivityKit) && !targetEnvironment(macCatalyst)
         for activity in Activity<AudiaNowPlayingAttributes>.activities {
             Task {
                 await activity.end(nil, dismissalPolicy: .immediate)

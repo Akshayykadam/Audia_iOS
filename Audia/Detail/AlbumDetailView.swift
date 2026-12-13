@@ -318,6 +318,11 @@ struct AlbumDetailView: View {
     @ViewBuilder
     private func header(for album: AlbumDetailInfo) -> some View {
         VStack(spacing: 12) {
+            if PlatformCapabilities.usesDesktopLayout {
+                DesktopCollectionHeader(title: album.title, kind: "ALBUM", topPadding: 0) {
+                    AsyncImageView(url: album.thumbnailUrl).scaledToFill()
+                }
+            } else {
             // Album artwork
             HeroArtworkView(url: album.thumbnailUrl)
 
@@ -327,6 +332,8 @@ struct AlbumDetailView: View {
                 .fontWeight(.bold)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
+
+            }
 
             // Clickable artist names
             if !album.artists.isEmpty {

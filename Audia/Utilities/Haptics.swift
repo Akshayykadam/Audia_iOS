@@ -7,6 +7,19 @@ import UIKit
 
 @MainActor
 enum Haptics {
+    #if targetEnvironment(macCatalyst)
+    static func light() {}
+    static func medium() {}
+    static func heavy() {}
+    static func soft() {}
+    static func rigid() {}
+    static func playTrack() {}
+    static func trackChanged() {}
+    static func toggle() {}
+    static func selection() {}
+    static func success() {}
+    static func warning() {}
+    #else
     private static let mediumGenerator = UIImpactFeedbackGenerator(style: .medium)
     private static let heavyGenerator = UIImpactFeedbackGenerator(style: .heavy)
     private static let rigidGenerator = UIImpactFeedbackGenerator(style: .rigid)
@@ -69,4 +82,5 @@ enum Haptics {
         notificationGenerator.prepare()
         notificationGenerator.notificationOccurred(.warning)
     }
+    #endif
 }

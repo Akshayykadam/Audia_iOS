@@ -14,11 +14,17 @@ enum NowPlayingPanelPresentation {
 struct NowPlayingPaneBackground: View {
     let image: UIImage?
     let colors: [Color]
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let isLight = colorScheme == .light
         GeometryReader { geometry in
             ZStack {
-                Color(white: 0.06)
+                if isLight {
+                    Color(white: 0.96)
+                } else {
+                    Color(white: 0.06)
+                }
 
                 if let image {
                     Image(uiImage: image)
@@ -26,22 +32,30 @@ struct NowPlayingPaneBackground: View {
                         .scaledToFill()
                         .frame(width: geometry.size.width, height: geometry.size.height)
                         .blur(radius: 64, opaque: true)
-                        .saturation(1.3)
-                        .opacity(0.55)
+                        .saturation(isLight ? 1.15 : 1.3)
+                        .opacity(isLight ? (PlatformCapabilities.usesDesktopLayout ? 0.14 : 0.24) : (PlatformCapabilities.usesDesktopLayout ? 0.18 : 0.55))
                 }
 
                 LinearGradient(
-                    colors: [
-                        (colors.first ?? .black).opacity(0.45),
-                        (colors.dropFirst().first ?? colors.first ?? .black).opacity(0.32),
-                        .black.opacity(0.76)
-                    ],
+                    colors: isLight
+                        ? [
+                            (colors.first ?? .white).opacity(PlatformCapabilities.usesDesktopLayout ? 0.12 : 0.20),
+                            (colors.dropFirst().first ?? colors.first ?? .white).opacity(PlatformCapabilities.usesDesktopLayout ? 0.08 : 0.14),
+                            Color.white.opacity(0.68)
+                        ]
+                        : [
+                            (colors.first ?? .black).opacity(PlatformCapabilities.usesDesktopLayout ? 0.16 : 0.45),
+                            (colors.dropFirst().first ?? colors.first ?? .black).opacity(PlatformCapabilities.usesDesktopLayout ? 0.10 : 0.32),
+                            .black.opacity(0.76)
+                        ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
 
                 LinearGradient(
-                    colors: [.black.opacity(0.12), .black.opacity(0.18), .black.opacity(0.66)],
+                    colors: isLight
+                        ? [.white.opacity(0.18), .white.opacity(0.28), .white.opacity(0.72)]
+                        : [.black.opacity(0.12), .black.opacity(0.18), .black.opacity(0.66)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -69,14 +83,17 @@ struct NowPlayingPaneHeader<Actions: View>: View {
             Spacer(minLength: 4)
             actions()
 
-            NowPlayingPaneButton(
-                title: "Hide Now Playing",
-                icon: presentation == .card ? "xmark" : "sidebar.right",
-                action: onCollapse
-            )
+            if !PlatformCapabilities.usesDesktopLayout || presentation == .card {
+                NowPlayingPaneButton(
+                    title: "Hide Now Playing",
+                    icon: presentation == .card ? "xmark" : "sidebar.right",
+                    action: onCollapse
+                )
+            }
         }
         .padding(.horizontal, 12)
-        .padding(.top, 8)
+        .padding(.top, PlatformCapabilities.usesDesktopLayout ? 0 : 8)
+        .frame(height: PlatformCapabilities.usesDesktopLayout ? 52 : nil)
     }
 }
 
@@ -88,13 +105,14 @@ struct NowPlayingPaneButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .semibold))
                 .foregroundStyle(AudiaTheme.textSecondary)
-                .frame(width: 44, height: 44)
+                .frame(width: PlatformCapabilities.usesDesktopLayout ? 30 : 44, height: PlatformCapabilities.usesDesktopLayout ? 30 : 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(BouncyScaleButtonStyle(scale: 0.90))
         .accessibilityLabel(title)
+        .help(title)
     }
 }
 
@@ -137,7 +155,7 @@ struct NowPlayingPaneArtwork<Details: View>: View {
                 }
                 .padding(.horizontal, 24)
                 .padding(.vertical, 22)
-                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+                .frame(maxWidth: .infinity, minHeight: PlatformCapabilities.usesDesktopLayout ? 0 : geometry.size.height, alignment: .top)
             }
             .scrollIndicators(.hidden)
         }
@@ -231,10 +249,10 @@ struct PlayerPlayPauseButton: View {
             action()
         }) {
             Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                .font(.system(size: inSidebar ? 23 : 38, weight: .bold))
+                .font(.system(size: inSidebar ? (PlatformCapabilities.usesDesktopLayout ? 20 : 23) : 38, weight: .bold))
                 .foregroundStyle(inSidebar ? AudiaTheme.background : AudiaTheme.textPrimary)
                 .audiaSymbolReplaceTransition()
-                .frame(width: inSidebar ? 54 : 64, height: inSidebar ? 54 : 64)
+                .frame(width: inSidebar ? (PlatformCapabilities.usesDesktopLayout ? 44 : 54) : 64, height: inSidebar ? (PlatformCapabilities.usesDesktopLayout ? 44 : 54) : 64)
                 .background {
                     if inSidebar { Circle().fill(AudiaTheme.textPrimary) }
                 }
@@ -266,10 +284,10 @@ struct PlaybackControlsRow: View {
                 onCyclePlaybackMode?()
             }) {
                 Image(systemName: playbackMode.iconName)
-                    .font(.satoshi(size: 19, weight: .semibold))
+                    .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 15 : 19, weight: .semibold))
                     .foregroundStyle(playbackMode.isActive ? AudiaTheme.primary : Color.primary.opacity(0.76))
                     .audiaSymbolReplaceTransition()
-                    .frame(width: 44, height: 44)
+                    .frame(width: PlatformCapabilities.usesDesktopLayout ? 30 : 44, height: PlatformCapabilities.usesDesktopLayout ? 30 : 44)
             }
             .buttonStyle(BouncyScaleButtonStyle(scale: 0.85))
             .frame(maxWidth: .infinity)
@@ -280,9 +298,9 @@ struct PlaybackControlsRow: View {
                 onPrevious()
             }) {
                 Image(systemName: "backward.fill")
-                    .font(.system(size: 26, weight: .semibold))
+                    .font(.system(size: PlatformCapabilities.usesDesktopLayout ? 19 : 26, weight: .semibold))
                     .foregroundStyle(AudiaTheme.textPrimary)
-                    .frame(width: 48, height: 48)
+                    .frame(width: PlatformCapabilities.usesDesktopLayout ? 36 : 48, height: PlatformCapabilities.usesDesktopLayout ? 36 : 48)
                     .contentShape(Rectangle())
             }
             .buttonStyle(BouncyScaleButtonStyle(scale: 0.85))
@@ -299,9 +317,9 @@ struct PlaybackControlsRow: View {
                 onNext()
             }) {
                 Image(systemName: "forward.fill")
-                    .font(.system(size: 26, weight: .semibold))
+                    .font(.system(size: PlatformCapabilities.usesDesktopLayout ? 19 : 26, weight: .semibold))
                     .foregroundStyle(AudiaTheme.textPrimary)
-                    .frame(width: 48, height: 48)
+                    .frame(width: PlatformCapabilities.usesDesktopLayout ? 36 : 48, height: PlatformCapabilities.usesDesktopLayout ? 36 : 48)
                     .contentShape(Rectangle())
             }
             .buttonStyle(BouncyScaleButtonStyle(scale: 0.85))
@@ -315,9 +333,9 @@ struct PlaybackControlsRow: View {
                 onQueue?()
             }) {
                 Image(systemName: "list.bullet")
-                    .font(.satoshi(size: 20, weight: .semibold))
+                    .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 15 : 20, weight: .semibold))
                     .foregroundStyle(Color.primary.opacity(0.76))
-                    .frame(width: 44, height: 44)
+                    .frame(width: PlatformCapabilities.usesDesktopLayout ? 30 : 44, height: PlatformCapabilities.usesDesktopLayout ? 30 : 44)
             }
             .buttonStyle(BouncyScaleButtonStyle(scale: 0.85))
             .frame(maxWidth: .infinity)

@@ -12,7 +12,7 @@ struct MoreButton: View {
     var body: some View {
         Button(action: action, label: {
             Image(systemName: "ellipsis")
-                .font(.satoshi(size: 16, weight: .semibold))
+                .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .semibold))
                 .foregroundStyle(AudiaTheme.textSecondary)
                 .frame(width: 40, height: 40)
                 .contentShape(Rectangle())
@@ -189,8 +189,8 @@ struct SongMenuActionsView: View {
 /// and the song branch of YouTubeListItemView.
 struct SongRowView: View {
     let song: SongItem
-    var artSize: CGFloat = 54
-    var artRadius: CGFloat = 12
+    var artSize: CGFloat = PlatformCapabilities.usesDesktopLayout ? 36 : 54
+    var artRadius: CGFloat = PlatformCapabilities.usesDesktopLayout ? 9 : 12
     var showDownloadButton: Bool = false
     var onTap: () -> Void
     var onNavigate: ((DetailRoute) -> Void)?
@@ -211,12 +211,12 @@ struct SongRowView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(song.title)
-                    .font(.satoshi(size: 16, weight: .semibold))
+                    .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .semibold))
                     .foregroundColor(AudiaTheme.textPrimary)
                     .lineLimit(1)
 
                 Text(song.subtitleLine(duration: durations.effectiveDuration(known: song.duration)))
-                    .font(.satoshi(size: 14, weight: .medium))
+                    .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 11 : 14, weight: .medium))
                     .foregroundColor(AudiaTheme.textSecondary)
                     .lineLimit(1)
             }
@@ -240,7 +240,7 @@ struct SongRowView: View {
                 )
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.satoshi(size: 16, weight: .semibold))
+                    .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .semibold))
                     .foregroundStyle(AudiaTheme.textSecondary)
                     .frame(width: 40, height: 40)
                     .contentShape(Rectangle())

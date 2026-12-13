@@ -22,7 +22,7 @@ struct AudiaWidgetsBundle17: WidgetBundle {
     var body: some Widget {
         AudiaNowPlayingWidget()
         AudiaRecentlyPlayedWidget()
-        #if canImport(ActivityKit)
+        #if canImport(ActivityKit) && !targetEnvironment(macCatalyst)
         AudiaNowPlayingLiveActivity()
         #endif
     }
@@ -32,7 +32,7 @@ struct AudiaWidgetsBundle16: WidgetBundle {
     var body: some Widget {
         AudiaNowPlayingWidgetLegacy()
         AudiaRecentlyPlayedWidgetLegacy()
-        #if canImport(ActivityKit)
+        #if canImport(ActivityKit) && !targetEnvironment(macCatalyst)
         if #available(iOS 16.1, *) {
             AudiaNowPlayingLiveActivity()
         }

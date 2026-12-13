@@ -244,6 +244,8 @@ struct FullPlayerView: View {
                 musicVideoContent
             } else if showQueue {
                 queueContent(horizontalPadding: 22)
+            } else if PlatformCapabilities.usesDesktopLayout, !showLyrics {
+                desktopPlayer(presentation: presentation)
             } else {
                 NowPlayingPaneHeader(onCollapse: onCollapse, presentation: presentation) {
                     if !settings.audioOnlyMode, np.hasVideo, !showLyrics {
@@ -286,7 +288,85 @@ struct FullPlayerView: View {
         .background {
             NowPlayingPaneBackground(image: np.thumbnailUIImage, colors: np.dominantColors)
         }
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, PlatformCapabilities.usesDesktopLayout ? colorScheme : .dark)
+    }
+
+    /// A natural-height inspector; the phone player should not stretch to fill a Mac window.
+    private func desktopPlayer(presentation: NowPlayingPanelPresentation) -> some View {
+        GeometryReader { geometry in
+            let side = min(248, geometry.size.width - 40, max(140, geometry.size.height * 0.34))
+            VStack(spacing: 0) {
+                NowPlayingPaneHeader(onCollapse: onCollapse, presentation: presentation) {
+                    if !settings.audioOnlyMode, np.hasVideo {
+                        NowPlayingPaneButton(title: "Music video", icon: "play.rectangle") {
+                            player.setVideoMode()
+                        }
+                    }
+                    NowPlayingPaneButton(title: "Lyrics", icon: "quote.bubble") { showLyrics = true }
+                    NowPlayingPaneButton(title: "More options", icon: "ellipsis") { showSongMenu = true }
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        Group {
+                            if let image = np.thumbnailUIImage {
+                                Image(uiImage: image).resizable().scaledToFit()
+                            } else {
+                                RoundedRectangle(cornerRadius: 10)
+                                    .fill(.white.opacity(0.06))
+                                    .overlay { Image(systemName: "music.note").font(.system(size: 38)).foregroundStyle(.secondary) }
+                            }
+                        }
+                        .frame(width: side, height: side)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 8)
+                        .accessibilityHidden(true)
+
+                        sidebarTrackDetails
+                        VStack(spacing: 12) {
+                            FullPlayerProgressSlider(horizontalPadding: 0, inSidebar: true)
+                            playbackControls(isCompact: false)
+                            FullPlayerVolumeSlider(inSidebar: true)
+                        }
+                        .padding(.bottom, 4)
+                        desktopQueuePreview
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 20)
+                }
+                .scrollIndicators(.automatic)
+            }
+        }
+    }
+
+    private var desktopQueuePreview: some View {
+        let upcoming = Array(np.queueSongs.dropFirst(max(0, np.queueIndex + 1)).prefix(4))
+        return VStack(alignment: .leading, spacing: 10) {
+            Divider().padding(.bottom, 4)
+            HStack {
+                Text("Up Next").font(.satoshi(size: 12, weight: .bold))
+                Spacer()
+                Button("Queue") { showQueue = true }
+                    .font(.satoshi(size: 11)).buttonStyle(.plain).foregroundStyle(.secondary)
+            }
+            ForEach(Array(upcoming.enumerated()), id: \.offset) { _, song in
+                HStack(spacing: 9) {
+                    AsyncImageView(url: song.thumbnailUrl)
+                        .frame(width: 30, height: 30).clipShape(RoundedRectangle(cornerRadius: 4))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(song.title).font(.satoshi(size: 12, weight: .medium)).lineLimit(1)
+                        Text(song.artists.map(\.name).joined(separator: ", "))
+                            .font(.satoshi(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            if upcoming.isEmpty {
+                Text("Add songs to your queue from any track menu.")
+                    .font(.satoshi(size: 12)).foregroundStyle(.secondary)
+            }
+        }
     }
 
     private var sidebarTrackDetails: some View {
@@ -295,7 +375,7 @@ struct FullPlayerView: View {
                 Text(np.title)
                     .font(.satoshi(.title3, weight: .bold))
                     .foregroundStyle(AudiaTheme.textPrimary)
-                    .lineLimit(showLyrics ? 2 : 3)
+                    .lineLimit(PlatformCapabilities.usesDesktopLayout ? 2 : (showLyrics ? 2 : 3))
                     .fixedSize(horizontal: false, vertical: true)
 
                 Button(action: handleArtistTap) {
@@ -760,6 +840,11 @@ private struct FullPlayerProgressSlider: View {
     @State private var editingProgress: Float = 0
     @State private var isEditingSlider = false
 
+    private var displayDuration: TimeInterval {
+        if np.duration > 0 { return np.duration }
+        return TimeInterval(np.queueSongs.first(where: { $0.videoId == np.videoId })?.duration ?? 0)
+    }
+
     var body: some View {
         VStack(spacing: 6) {
             ProgressBar(
@@ -791,7 +876,7 @@ private struct FullPlayerProgressSlider: View {
 
                 Spacer()
 
-                Text(DurationFormat.playbackTime(np.duration))
+                Text(DurationFormat.playbackTime(PlatformCapabilities.usesDesktopLayout ? displayDuration : np.duration))
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(inSidebar ? AudiaTheme.textSecondary : .white.opacity(0.76))
             }

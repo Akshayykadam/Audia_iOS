@@ -52,8 +52,7 @@ final class DownloadManager: ObservableObject {
     private var tracksById: [String: DownloadedTrackEntity] = [:]
 
     private var downloadsDir: URL {
-        let base = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first
-            ?? fileManager.temporaryDirectory
+        let base = AudiaStorage.dataDirectory
         return base.appendingPathComponent("Downloads", isDirectory: true)
     }
 
@@ -343,6 +342,7 @@ extension DownloadManager {
         }
         guard !Task.isCancelled else { return }
 
+        #if !targetEnvironment(macCatalyst)
         var bgTask: UIBackgroundTaskIdentifier = .invalid
         bgTask = UIApplication.shared.beginBackgroundTask(withName: "audia-download-\(videoId)") {
             UIApplication.shared.endBackgroundTask(bgTask)
@@ -352,6 +352,7 @@ extension DownloadManager {
             if bgTask != .invalid { UIApplication.shared.endBackgroundTask(bgTask) }
         }
 
+        #endif
         lastReportedProgress.removeValue(forKey: videoId)
         let artist = song.artists.map(\.name).joined(separator: ", ")
         let downloadStart = CFAbsoluteTimeGetCurrent()

@@ -31,7 +31,7 @@ struct TabHeaderView: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             Text(displayTitle)
-                .font(.satoshi(size: 28, weight: .bold))
+                .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 22 : 28, weight: .bold))
                 .foregroundStyle(AudiaTheme.textPrimary)
                 .lineLimit(1)
 
@@ -39,7 +39,7 @@ struct TabHeaderView: View {
 
             actionButtons
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, DesignTokens.screenHPadding)
         .padding(.vertical, 8)
         .background(alignment: .top) {
             AudiaTopFadeScrim(height: scrimHeight, translucent: useTranslucentScrim)
@@ -67,11 +67,13 @@ struct TabHeaderView: View {
                 glassCircleButton(systemName: "plus", size: 18, label: "Add playlist", action: onAdd)
             }
 
-            if showListenTogether {
+            if showListenTogether && !PlatformCapabilities.usesDesktopLayout {
                 listenTogetherButton
             }
 
-            glassCircleButton(systemName: "gearshape.fill", size: 17, label: "Settings", action: onAccount)
+            if !PlatformCapabilities.usesDesktopLayout {
+                glassCircleButton(systemName: "gearshape.fill", size: 17, label: "Settings", action: onAccount)
+            }
         }
     }
 
@@ -82,9 +84,9 @@ struct TabHeaderView: View {
             SyncPlayManager.shared.isModalPresented = true
         } label: {
             Image(systemName: "person.2.wave.2.fill")
-                .font(.satoshi(size: 15, weight: .semibold))
+                .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 12 : 15, weight: .semibold))
                 .foregroundStyle(isActive ? Color.green : AudiaTheme.textPrimary)
-                .frame(width: 40, height: 40)
+                .frame(width: PlatformCapabilities.usesDesktopLayout ? 34 : 40, height: PlatformCapabilities.usesDesktopLayout ? 34 : 40)
                 .contentShape(Circle())
                 .audiaGlassCircle(isActive: false)
         }
@@ -100,9 +102,9 @@ struct TabHeaderView: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.satoshi(size: size, weight: .semibold))
+                .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : size, weight: .semibold))
                 .foregroundStyle(AudiaTheme.textPrimary)
-                .frame(width: 40, height: 40)
+                .frame(width: PlatformCapabilities.usesDesktopLayout ? 34 : 40, height: PlatformCapabilities.usesDesktopLayout ? 34 : 40)
                 .contentShape(Circle())
                 .audiaGlassCircle()
         }

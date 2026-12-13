@@ -15,9 +15,13 @@ actor DatabaseService {
     init() {
         var pool: DatabasePool?
         do {
+            #if targetEnvironment(macCatalyst)
+            let url = AudiaStorage.dataDirectory.appendingPathComponent("audia.sqlite")
+            #else
             let url = try FileManager.default
                 .url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
                 .appendingPathComponent("audia.sqlite")
+            #endif
             let diskPool = try DatabasePool(path: url.path)
             var migrator = DatabaseMigrator()
             Self.registerMigrations(&migrator)

@@ -27,9 +27,9 @@ struct SettingsView: View {
                 AppRouter.shared.popActiveRoute()
             }) {
                 Image(systemName: "chevron.left")
-                    .font(.satoshi(size: 16, weight: .semibold))
+                    .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 14 : 16, weight: .semibold))
                     .foregroundStyle(AudiaTheme.textPrimary)
-                    .frame(width: 40, height: 40)
+                    .frame(width: PlatformCapabilities.usesDesktopLayout ? 34 : 40, height: PlatformCapabilities.usesDesktopLayout ? 34 : 40)
                     .contentShape(Circle())
                     .audiaGlassCircle()
             }
@@ -37,16 +37,16 @@ struct SettingsView: View {
             .accessibilityLabel("Back")
 
             Text("Settings")
-                .font(.satoshi(size: 20, weight: .bold))
+                .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 17 : 20, weight: .bold))
                 .foregroundStyle(AudiaTheme.textPrimary)
                 .lineLimit(1)
-                .padding(.horizontal, 16)
-                .frame(height: 40)
+                .padding(.horizontal, PlatformCapabilities.usesDesktopLayout ? 14 : 16)
+                .frame(height: PlatformCapabilities.usesDesktopLayout ? 34 : 40)
                 .audiaGlassCapsule(isInteractive: false)
 
             Spacer()
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, PlatformCapabilities.usesDesktopLayout ? 24 : 16)
         .padding(.vertical, 8)
         .background(alignment: .top) {
             AudiaTopFadeScrim()
@@ -55,14 +55,14 @@ struct SettingsView: View {
 
     private func sectionHeader(_ text: String) -> some View {
         Text(text)
-            .font(.satoshi(size: 15, weight: .bold))
+            .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 12 : 15, weight: .bold))
             .foregroundStyle(AudiaTheme.textPrimary)
             .textCase(nil)
     }
 
     private func sectionFooter(_ text: String) -> some View {
         Text(text)
-            .font(.satoshi(size: 13, weight: .regular))
+            .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 12 : 13, weight: .regular))
             .foregroundStyle(AudiaTheme.textSecondary)
     }
 
@@ -70,29 +70,34 @@ struct SettingsView: View {
         ZStack(alignment: .top) {
             ScrollViewReader { proxy in
                 List {
+                    Group {
                 Section {
-                    SettingsToggleRow(
-                        "Dark Mode",
-                        icon: "moon.fill",
-                        isOn: Binding(
-                            get: {
-                                if settings.themeMode == .system {
-                                    return colorScheme == .dark
+                    if !PlatformCapabilities.usesDesktopLayout {
+                        SettingsToggleRow(
+                            "Dark Mode",
+                            icon: "moon.fill",
+                            isOn: Binding(
+                                get: {
+                                    if settings.themeMode == .system {
+                                        return colorScheme == .dark
+                                    }
+                                    return settings.themeMode == .dark
+                                },
+                                set: { isDark in
+                                    settings.themeMode = isDark ? .dark : .light
                                 }
-                                return settings.themeMode == .dark
-                            },
-                            set: { isDark in
-                                settings.themeMode = isDark ? .dark : .light
-                            }
+                            )
                         )
-                    )
+                    }
                     SettingsToggleRow(
                         "Match System",
                         icon: "circle.lefthalf.filled",
                         isOn: Binding(
                             get: { settings.themeMode == .system },
                             set: { isSystem in
-                                if isSystem {
+                                if PlatformCapabilities.usesDesktopLayout {
+                                    settings.themeMode = isSystem ? .system : .dark
+                                } else if isSystem {
                                     settings.themeMode = .system
                                 } else {
                                     settings.themeMode = colorScheme == .dark ? .dark : .light
@@ -103,7 +108,11 @@ struct SettingsView: View {
                 } header: {
                     sectionHeader("Appearance")
                 } footer: {
-                    sectionFooter("Switch between light and dark mode, or follow your device settings.")
+                    sectionFooter(
+                        PlatformCapabilities.usesDesktopLayout
+                            ? "Follow your device appearance, or turn off to always use dark mode."
+                            : "Switch between light and dark mode, or follow your device settings."
+                    )
                 }
 
                 Section {
@@ -232,14 +241,14 @@ struct SettingsView: View {
                         HStack {
                             Label {
                                 Text("App Version")
-                                    .font(.satoshi(size: 16, weight: .medium))
+                                    .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .medium))
                             } icon: {
                                 Image(systemName: "info.circle.fill")
                                     .foregroundStyle(AudiaTheme.textSecondary)
                             }
                             Spacer()
                             Text(build.map { "\(version) (\($0))" } ?? version)
-                                .font(.satoshi(size: 15, weight: .medium))
+                                .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 15, weight: .medium))
                                 .foregroundStyle(AudiaTheme.textSecondary)
                         }
                     }
@@ -247,21 +256,29 @@ struct SettingsView: View {
                     HStack {
                         Label {
                             Text("Developer")
-                                .font(.satoshi(size: 16, weight: .medium))
+                                .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .medium))
                         } icon: {
                             Image(systemName: "person.fill")
                                 .foregroundStyle(AudiaTheme.textSecondary)
                         }
                         Spacer()
                         Text("Akshay Kadam")
-                            .font(.satoshi(size: 15, weight: .medium))
+                            .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 15, weight: .medium))
                             .foregroundStyle(AudiaTheme.textSecondary)
                     }
                 } header: {
                     sectionHeader("About")
                 }
+                    }
+                    .listRowBackground(
+                        PlatformCapabilities.usesDesktopLayout
+                            ? AnyView(Rectangle().fill(.ultraThinMaterial))
+                            : nil
+                    )
+                    .listRowSeparatorTint(PlatformCapabilities.usesDesktopLayout ? Color.primary.opacity(0.08) : nil)
             }
             .scrollContentBackground(.hidden)
+            .desktopSettingsWidth()
             .audiaScrollContentTopMargin(56)
             .appListBottomClearance()
             .onAppear {
