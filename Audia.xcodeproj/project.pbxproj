@@ -8,7 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		14A200092FF40002006B3990 /* AudiaShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 14A200072FF40002006B3990 /* AudiaShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		14A200092FF40001006B3990 /* AudiaWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 14A200072FF40001006B3990 /* AudiaWidgets.appex */; platformFilters = (ios, ); settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		14A200092FF40001006B3990 /* AudiaWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 14A200072FF40001006B3990 /* AudiaWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		14A100092FF40001006B3990 /* AudiaSafariExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 14A100072FF40001006B3990 /* AudiaSafariExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		144200113040C1BE0032F8CD /* fk_libavcodec.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 144200013040C1BE0032F8CD /* fk_libavcodec.xcframework */; };
 		144200123040C1BE0032F8CD /* fk_libavdevice.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 144200023040C1BE0032F8CD /* fk_libavdevice.xcframework */; };
@@ -540,7 +540,6 @@
 		};
 		14A2000B2FF40001006B3990 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			platformFilters = (ios, );
 			target = 14A200012FF40001006B3990 /* AudiaWidgets */;
 			targetProxy = 14A2000C2FF40001006B3990 /* PBXContainerItemProxy */;
 		};

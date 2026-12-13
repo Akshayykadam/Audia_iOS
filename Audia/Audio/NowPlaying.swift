@@ -206,6 +206,7 @@ final class NowPlaying: ObservableObject {
     }
 
     func setQueue(_ songs: [SongItem], startIndex: Int) {
+        isResolvingNext = false
         queueSongs = songs
         queueIndex = min(max(startIndex, 0), max(songs.count - 1, 0))
         originalQueue = nil
@@ -515,6 +516,7 @@ final class NowPlaying: ObservableObject {
             return
         }
         if hasNext {
+            isResolvingNext = false
             playNext(automatic: true)
         } else if SettingsStore.shared.autoplaySimilar, let endedVideoId = videoId {
             autoplaySimilar(from: endedVideoId)

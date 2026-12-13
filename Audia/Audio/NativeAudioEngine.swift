@@ -527,8 +527,7 @@ final class NativeAudioEngine {
                 self.isPlaying = false
                 self.dsp.isPaused.store(true, ordering: .releasing)
                 if self.engine.isRunning {
-                    // The next queued song can reuse the prepared audio graph.
-                    self.engine.pause()
+                    self.engine.stop()
                 }
                 self.onEndOfFile?(false)
             }

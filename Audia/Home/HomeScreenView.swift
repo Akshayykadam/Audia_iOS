@@ -31,13 +31,15 @@ struct HomeScreenView: View {
                         .transition(.opacity)
                 }
 
-                TabHeaderView(
-                    title: "Home",
-                    scrimHeight: 165,
-                    showListenTogether: true,
-                    useTranslucentScrim: true,
-                    onAccount: { router.homePath.append(DetailRoute.settings) }
-                )
+                if !PlatformCapabilities.usesDesktopLayout {
+                    TabHeaderView(
+                        title: "Home",
+                        scrimHeight: 165,
+                        showListenTogether: true,
+                        useTranslucentScrim: true,
+                        onAccount: { router.homePath.append(DetailRoute.settings) }
+                    )
+                }
             }
             .animation(.easeOut(duration: 0.28), value: viewModel.isLoading)
             .animation(.spring(response: 0.42, dampingFraction: 0.86), value: viewModel.selectedChip?.title)
@@ -85,7 +87,7 @@ struct HomeScreenView: View {
     private var homescreenContent: some View {
         ScrollView {
             LazyVStack(spacing: 22) {
-                Color.clear.frame(height: 54)
+                Color.clear.frame(height: PlatformCapabilities.usesDesktopLayout ? 14 : 54)
 
                 if !filterChips.isEmpty {
                     ChipsRowView(

@@ -98,10 +98,22 @@ struct PlaylistLinkParser {
     // MARK: - YouTube Extraction
 
     private static func extractYouTubePlaylistId(from text: String) -> String? {
-        // Form: URL with query parameters (music.youtube.com, youtube.com, youtu.be)
+        // Form: URL with query parameters (music.youtube.com, youtube.com, youtu.be) or Audia share links
         if let url = URL(string: text),
            let components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
             let host = components.host?.lowercased() ?? ""
+            if host == "audia-music.vercel.app" || host == "www.audia-music.vercel.app" || url.scheme?.lowercased() == "audia" {
+                let pathParts = url.pathComponents.filter { $0 != "/" }
+                if url.scheme?.lowercased() == "audia", host == "playlist", let id = pathParts.first, !id.isEmpty {
+                    return cleanYouTubePlaylistId(id)
+                }
+                if let index = pathParts.firstIndex(of: "playlist"), index + 1 < pathParts.count {
+                    let id = pathParts[index + 1]
+                    if !id.isEmpty {
+                        return cleanYouTubePlaylistId(id)
+                    }
+                }
+            }
             if host.contains("youtube.com") || host.contains("youtu.be") {
                 if let list = components.queryItems?.first(where: { $0.name == "list" })?.value,
                    !list.isEmpty {
