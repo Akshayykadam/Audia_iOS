@@ -2,11 +2,34 @@
 
 ### Your music & podcasts. Your way. No interruptions.
 
-**Audia** is a free, open-source music and podcast app for iPhone and iPad.
+**Audia** is a free, open-source music and podcast app for iPhone, iPad, and Mac.
+
+An **Apple silicon Mac build** is also available to build for GitHub distribution.
+It opens without account sign-in and supports macOS 13.0 or later as its deployment
+target. See [Mac installation and build instructions](docs/MACOS_INSTALL.md) and
+[local validation results](docs/MACOS_VALIDATION.md).
+
+```sh
+./build_mac.sh
+```
+
+This creates an ad-hoc signed app, DMG, ZIP, and checksums in `build/mac/`, without
+an Apple Developer account. The Mac package is not notarized. The iPhone/iPad
+build remains available through `./build_ipa.sh`.
 
 Designed for people who love listening without distractions, Audia brings together a clean, modern look, smooth playback, a dedicated podcast player, offline downloads, and effortless library syncing — all in one place.
 
 No unnecessary clutter. No annoying ads. Just you and what you love listening to.
+
+<p align="left">
+  <a href="https://github.com/Akshayykadam/Audia_iOS/raw/main/releases/Audia.ipa">
+    <img src=".github/assets/download-ipa-badge.svg" alt="Direct Download .IPA File" width="210" height="62" />
+  </a>
+  &nbsp;
+  <a href="https://github.com/Akshayykadam/Audia_iOS/raw/main/releases/Audia-macOS-arm64.dmg">
+    <img src=".github/assets/download-dmg-badge.svg" alt="Direct Download .DMG File" width="210" height="62" />
+  </a>
+</p>
 
 
 ---
@@ -162,7 +185,7 @@ https://raw.githubusercontent.com/Akshayykadam/Audia_iOS/main/altstore.json
 
 Prefer downloading manually?
 
-<a href="https://github.com/Akshayykadam/Audia_iOS/releases/latest/download/Audia.ipa">
+<a href="https://github.com/Akshayykadam/Audia_iOS/raw/main/releases/Audia.ipa">
   <img src=".github/assets/sideload-ipa-badge.png" alt="Sideload iOS & iPadOS IPA" width="264" height="56" />
 </a>
 
