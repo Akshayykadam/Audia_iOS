@@ -18,22 +18,22 @@ A little preview of what your music experience looks like on iPhone and iPad.
 ### iPhone
 
 <p align="left">
-  <img width="200" alt="Audia iPhone screenshot 1" src="App%20UI%20Screenshots/iPhone%20UI/Screenshot%20iPhone%2017%20Pro%2013-12-2026%20at%2010.54.09%E2%80%AFAM.png" />
-  <img width="200" alt="Audia iPhone screenshot 2" src="App%20UI%20Screenshots/iPhone%20UI/Screenshot%20iPhone%2017%20Pro%2013-12-2026%20at%2010.54.17%E2%80%AFAM.png" />
-  <img width="200" alt="Audia iPhone screenshot 3" src="App%20UI%20Screenshots/iPhone%20UI/Screenshot%20iPhone%2017%20Pro%2013-12-2026%20at%2010.54.22%E2%80%AFAM.png" />
-  <img width="200" alt="Audia iPhone screenshot 4" src="App%20UI%20Screenshots/iPhone%20UI/Screenshot%20iPhone%2017%20Pro%2013-12-2026%20at%2010.54.36%E2%80%AFAM.png" />
-  <img width="200" alt="Audia iPhone screenshot 5" src="App%20UI%20Screenshots/iPhone%20UI/Screenshot%20iPhone%2017%20Pro%2013-12-2026%20at%2010.54.52%E2%80%AFAM.png" />
-  <img width="200" alt="Audia iPhone screenshot 6" src="App%20UI%20Screenshots/iPhone%20UI/Screenshot%20iPhone%2017%20Pro%2013-12-2026%20at%2010.54.56%E2%80%AFAM.png" />
+  <img width="130" alt="Audia iPhone screenshot 1" src="App%20UI%20Screenshots/iPhone%20UI/Screenshot%20iPhone%2017%20Pro%2013-12-2026%20at%2010.54.09%E2%80%AFAM.png" />
+  <img width="130" alt="Audia iPhone screenshot 2" src="App%20UI%20Screenshots/iPhone%20UI/Screenshot%20iPhone%2017%20Pro%2013-12-2026%20at%2010.54.17%E2%80%AFAM.png" />
+  <img width="130" alt="Audia iPhone screenshot 3" src="App%20UI%20Screenshots/iPhone%20UI/Screenshot%20iPhone%2017%20Pro%2013-12-2026%20at%2010.54.22%E2%80%AFAM.png" />
+  <img width="130" alt="Audia iPhone screenshot 4" src="App%20UI%20Screenshots/iPhone%20UI/Screenshot%20iPhone%2017%20Pro%2013-12-2026%20at%2010.54.36%E2%80%AFAM.png" />
+  <img width="130" alt="Audia iPhone screenshot 5" src="App%20UI%20Screenshots/iPhone%20UI/Screenshot%20iPhone%2017%20Pro%2013-12-2026%20at%2010.54.52%E2%80%AFAM.png" />
+  <img width="130" alt="Audia iPhone screenshot 6" src="App%20UI%20Screenshots/iPhone%20UI/Screenshot%20iPhone%2017%20Pro%2013-12-2026%20at%2010.54.56%E2%80%AFAM.png" />
 </p>
 
 ### iPad
 
 <p align="left">
-  <img height="240" alt="Audia iPad screenshot 1" src="App%20UI%20Screenshots/iPad%20UI/Screenshot%20Audia%20Playback%20QA%2013-12-2026%20at%2010.49.34%E2%80%AFAM.png" />
-  <img height="240" alt="Audia iPad screenshot 2" src="App%20UI%20Screenshots/iPad%20UI/Screenshot%20Audia%20Playback%20QA%2013-12-2026%20at%2010.49.56%E2%80%AFAM.png" />
-  <img height="240" alt="Audia iPad screenshot 3" src="App%20UI%20Screenshots/iPad%20UI/Screenshot%20Audia%20Playback%20QA%2013-12-2026%20at%2010.50.20%E2%80%AFAM.png" />
-  <img height="240" alt="Audia iPad screenshot 4" src="App%20UI%20Screenshots/iPad%20UI/Screenshot%20Audia%20Playback%20QA%2013-12-2026%20at%2010.51.04%E2%80%AFAM.png" />
-  <img height="240" alt="Audia iPad screenshot 5" src="App%20UI%20Screenshots/iPad%20UI/Screenshot%20Audia%20Playback%20QA%2013-12-2026%20at%2010.53.21%E2%80%AFAM.png" />
+  <img width="400" alt="Audia iPad screenshot 1" src="App%20UI%20Screenshots/iPad%20UI/Screenshot%20Audia%20Playback%20QA%2013-12-2026%20at%2010.49.34%E2%80%AFAM.png" />
+  <img width="400" alt="Audia iPad screenshot 2" src="App%20UI%20Screenshots/iPad%20UI/Screenshot%20Audia%20Playback%20QA%2013-12-2026%20at%2010.50.20%E2%80%AFAM.png" />
+  <br />
+  <img width="400" alt="Audia iPad screenshot 3" src="App%20UI%20Screenshots/iPad%20UI/Screenshot%20Audia%20Playback%20QA%2013-12-2026%20at%2010.51.04%E2%80%AFAM.png" />
+  <img width="400" alt="Audia iPad screenshot 4" src="App%20UI%20Screenshots/iPad%20UI/Screenshot%20Audia%20Playback%20QA%2013-12-2026%20at%2010.53.21%E2%80%AFAM.png" />
 </p>
 
 
