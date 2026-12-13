@@ -134,7 +134,9 @@ struct PodcastMiniPlayerBar: View {
 /// Dedicated full-screen Podcast Player matching Audia's immersive Music `FullPlayerView` UI/UX.
 struct PodcastFullPlayerView: View {
     let onCollapse: () -> Void
+    var panelPresentation: NowPlayingPanelPresentation? = nil
     var onOpenShow: ((String) -> Void)? = nil
+    private var inSidebar: Bool { panelPresentation != nil }
 
     @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var settings: SettingsStore
@@ -149,6 +151,7 @@ struct PodcastFullPlayerView: View {
     @State private var loadedBackdropUrl: String?
 
     private var adaptiveButtonTint: Color {
+        if inSidebar { return .clear }
         if let primary = dominantColors.first {
             return primary.opacity(0.32)
         }
@@ -176,6 +179,22 @@ struct PodcastFullPlayerView: View {
     }
 
     var body: some View {
+        Group {
+            if let panelPresentation {
+                panelPlayer(presentation: panelPresentation)
+            } else {
+                immersivePlayer
+            }
+        }
+        .task(id: player.resolvedChannelThumbnailUrl) {
+            await loadBackdropImage()
+        }
+        .sheet(isPresented: $showQueue) {
+            podcastQueueSheet
+        }
+    }
+
+    private var immersivePlayer: some View {
         GeometryReader { geometry in
             let horizontalPadding: CGFloat = geometry.size.width < 375 ? 24 : 32
             let isCompact = geometry.size.height < 700
@@ -250,16 +269,96 @@ struct PodcastFullPlayerView: View {
             .offset(y: -geometry.safeAreaInsets.top + collapseOffset)
             .animation(.spring(response: 0.42, dampingFraction: 0.88), value: showNotes)
             .simultaneousGesture(collapseDrag)
-            .task(id: player.resolvedChannelThumbnailUrl) {
-                await loadBackdropImage()
-            }
-            .sheet(isPresented: $showQueue) {
-                podcastQueueSheet
-            }
         }
     }
 
     // MARK: - Main Layout (mirrors Music FullPlayerView)
+
+    private func panelPlayer(presentation: NowPlayingPanelPresentation) -> some View {
+        VStack(spacing: 0) {
+            NowPlayingPaneHeader(onCollapse: onCollapse, presentation: presentation) {
+                sleepTimerButton
+                NowPlayingPaneButton(
+                    title: showNotes ? "Hide episode notes" : "Episode notes",
+                    icon: showNotes ? "doc.text.fill" : "doc.text"
+                ) {
+                    showNotes.toggle()
+                }
+            }
+
+            if showNotes {
+                sidebarEpisodeDetails
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 12)
+                episodeNotesScrollSection
+                    .frame(maxHeight: .infinity)
+            } else {
+                NowPlayingPaneArtwork(image: backdropImage, placeholderIcon: "mic") {
+                    sidebarEpisodeDetails
+                }
+            }
+
+            NowPlayingPaneFooter {
+                PodcastProgressSlider(horizontalPadding: 0, accentColor: effectiveAccent, inSidebar: true)
+                podcastTransportRow(isCompact: false)
+                FullPlayerVolumeSlider(inSidebar: true)
+            }
+        }
+        .background {
+            NowPlayingPaneBackground(image: backdropImage, colors: dominantColors)
+        }
+        .environment(\.colorScheme, .dark)
+    }
+
+    @ViewBuilder
+    private var sidebarEpisodeDetails: some View {
+        if let episode = player.currentEpisode {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(episode.title)
+                        .font(.satoshi(.title3, weight: .bold))
+                        .foregroundStyle(AudiaTheme.textPrimary)
+                        .lineLimit(showNotes ? 2 : 3)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    let showTitle = Text(episode.showTitle)
+                        .font(.satoshi(.subheadline, weight: .medium))
+                        .foregroundStyle(AudiaTheme.textSecondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if let showID = episode.showBrowseId, let onOpenShow {
+                        Button {
+                            Haptics.light()
+                            onOpenShow(showID)
+                        } label: {
+                            showTitle
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        showTitle
+                    }
+
+                    if let date = episode.publishDate, !date.isEmpty {
+                        Text(date)
+                            .font(.satoshi(.caption))
+                            .foregroundStyle(AudiaTheme.textSecondary)
+                    }
+                    if let error = player.errorMessage {
+                        Text(error)
+                            .font(.satoshi(.footnote))
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if !showNotes {
+                    downloadEpisodeButton(for: episode)
+                }
+            }
+        }
+    }
 
     @ViewBuilder
     private func mainPlayerLayout(horizontalPadding: CGFloat, isCompact: Bool) -> some View {
@@ -517,7 +616,12 @@ struct PodcastFullPlayerView: View {
 
     @ViewBuilder
     private func downloadEpisodeButton(for ep: PodcastPlaybackEpisode) -> some View {
-        let state = downloadManager.downloads[ep.videoId] ?? .notStarted
+        let state = downloadManager.state(for: ep.videoId)
+        let label: LocalizedStringKey = switch state {
+        case .completed: "Remove download"
+        case .downloading: "Stop download"
+        case .notStarted, .failed: "Download episode"
+        }
         Button {
             Haptics.light()
             guard let song = currentSongForDownload else { return }
@@ -546,12 +650,12 @@ struct PodcastFullPlayerView: View {
                 }
             }
             .font(.system(size: 15, weight: .semibold, design: .rounded))
-            .frame(width: 36, height: 36)
+            .frame(width: inSidebar ? 44 : 36, height: inSidebar ? 44 : 36)
             .contentShape(Circle())
             .audiaGlassCircle(isActive: state == .completed, isInteractive: true, tint: adaptiveButtonTint)
         }
         .buttonStyle(BouncyScaleButtonStyle(scale: 0.85))
-        .accessibilityLabel("Download episode")
+        .accessibilityLabel(label)
     }
 
     // MARK: - Transport Controls Row (Matches PlaybackControlsRow Geometry)
@@ -607,20 +711,23 @@ struct PodcastFullPlayerView: View {
                 Group {
                     if player.isLoading {
                         ProgressView()
-                            .tint(AudiaTheme.textPrimary)
+                            .tint(inSidebar ? AudiaTheme.background : AudiaTheme.textPrimary)
                             .scaleEffect(1.15)
                     } else {
                         Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 38, weight: .bold))
-                            .foregroundStyle(AudiaTheme.textPrimary)
+                            .font(.system(size: inSidebar ? 23 : 38, weight: .bold))
+                            .foregroundStyle(inSidebar ? AudiaTheme.background : AudiaTheme.textPrimary)
                             .audiaSymbolReplaceTransition()
                     }
                 }
-                .frame(width: 64, height: 64)
+                .frame(width: inSidebar ? 54 : 64, height: inSidebar ? 54 : 64)
+                .background {
+                    if inSidebar { Circle().fill(AudiaTheme.textPrimary) }
+                }
                 .contentShape(Rectangle())
             }
             .buttonStyle(BouncyScaleButtonStyle(scale: 0.88))
-            .frame(width: 56, height: 48)
+            .frame(width: 56, height: inSidebar ? 54 : 48)
             .frame(maxWidth: .infinity)
             .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
 
@@ -655,9 +762,9 @@ struct PodcastFullPlayerView: View {
             .frame(maxWidth: .infinity)
             .accessibilityLabel("Episode queue")
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, inSidebar ? 0 : 16)
         .scaleEffect(isCompact ? 0.94 : 1)
-        .padding(.bottom, isCompact ? 22 : 36)
+        .padding(.bottom, inSidebar ? 0 : (isCompact ? 22 : 36))
     }
 
     // MARK: - Inline Notes View (mirrors LyricsScrollSection slot)
@@ -824,8 +931,19 @@ struct PodcastFullPlayerView: View {
             return
         }
         guard urlStr != loadedBackdropUrl else { return }
+        if inSidebar { backdropImage = nil }
         if let img = try? await ImagePipeline.shared.image(for: url) {
-            guard player.resolvedChannelThumbnailUrl == urlStr else { return }
+            guard !Task.isCancelled, player.resolvedChannelThumbnailUrl == urlStr else { return }
+            if inSidebar {
+                let colors = await Task.detached(priority: .userInitiated) {
+                    img.extractDominantColors()
+                }.value
+                guard !Task.isCancelled, player.resolvedChannelThumbnailUrl == urlStr else { return }
+                loadedBackdropUrl = urlStr
+                backdropImage = img
+                dominantColors = colors
+                return
+            }
             let processed = await Task.detached(priority: .userInitiated) {
                 (cropped: img.centerCroppedSquare(), colors: img.extractDominantColors())
             }.value
@@ -840,6 +958,7 @@ struct PodcastFullPlayerView: View {
 private struct PodcastProgressSlider: View {
     let horizontalPadding: CGFloat
     let accentColor: Color
+    var inSidebar = false
     @ObservedObject private var player = PodcastPlayerController.shared
     @State private var editingProgress: Float = 0
     @State private var isEditingSlider = false
@@ -869,13 +988,15 @@ private struct PodcastProgressSlider: View {
             HStack {
                 Text(DurationFormat.playbackTime(current))
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(Color.white.opacity(0.76))
+                    .foregroundStyle(inSidebar ? AudiaTheme.textSecondary : .white.opacity(0.76))
 
                 Spacer()
 
-                Text(player.duration > 0 ? "-\(DurationFormat.playbackTime(remaining))" : "0:00")
+                Text(inSidebar
+                     ? DurationFormat.playbackTime(player.duration)
+                     : (player.duration > 0 ? "-\(DurationFormat.playbackTime(remaining))" : "0:00"))
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(Color.white.opacity(0.76))
+                    .foregroundStyle(inSidebar ? AudiaTheme.textSecondary : .white.opacity(0.76))
             }
         }
         .padding(.horizontal, horizontalPadding)

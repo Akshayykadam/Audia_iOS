@@ -121,10 +121,12 @@ enum AudiaStreamResolver: Sendable {
         preferredFormat: Format? = nil,
         forDownload: Bool,
         useCache: Bool,
+        rejectedURL: String? = nil,
         using innerTube: InnerTubeClient,
         cache: StreamCache = .shared,
         providers: StreamResolveProviders
     ) async throws -> PlaybackResult {
+        try Task.checkCancellation()
         if useCache, let cached = await cache.get(videoId: videoId) {
             return cached
         }
@@ -138,13 +140,18 @@ enum AudiaStreamResolver: Sendable {
 
         func poTokenOptions() async -> (poToken: String?, streamingDataPoToken: String?) {
             guard let poTokenTask else { return (nil, nil) }
-            let resolved = await poTokenTask.value
+            let resolved = await withTaskCancellationHandler {
+                await poTokenTask.value
+            } onCancel: {
+                poTokenTask.cancel()
+            }
             return (resolved?.playerRequestPoToken, resolved?.streamingDataPoToken)
         }
 
         var lastError: Error?
 
         for entry in chain {
+            try Task.checkCancellation()
             var options = StreamResolveOptions(
                 preferredFormat: preferredFormat,
                 forDownload: forDownload,
@@ -158,6 +165,7 @@ enum AudiaStreamResolver: Sendable {
             }
 
             do {
+                try Task.checkCancellation()
                 let result = try await resolveSingleClient(
                     videoId: videoId,
                     client: entry.client,
@@ -166,11 +174,17 @@ enum AudiaStreamResolver: Sendable {
                     providers: providers
                 )
 
-                if !entry.skipValidation {
+                guard result.streamUrl != rejectedURL else {
+                    lastError = StreamError.validationFailed(result.clientName)
+                    continue
+                }
+
+                if !entry.skipValidation || rejectedURL != nil {
                     let valid = await StreamResolver.validateStream(
                         url: result.streamUrl,
                         onStreamRejection: providers.onStreamRejection
                     )
+                    try Task.checkCancellation()
                     guard valid else {
                         lastError = StreamError.validationFailed(result.clientName)
                         Log.player.debug("\(result.clientName) Range validation failed, trying next")
@@ -183,12 +197,14 @@ enum AudiaStreamResolver: Sendable {
                 }
                 return result
             } catch {
+                try Task.checkCancellation()
                 lastError = error
                 Log.player.debug("\(entry.client.clientName) stream resolve failed: \(error.localizedDescription)")
             }
         }
 
-        if !forDownload, let expired = await cache.getExpired(videoId: videoId) {
+        try Task.checkCancellation()
+        if useCache, !forDownload, let expired = await cache.getExpired(videoId: videoId) {
             Log.player.notice("All clients failed for \(videoId), falling back to expired cache")
             return expired
         }

@@ -9,6 +9,7 @@ import GRDB
 /// Actions menu content for Playlist popup Menu.
 struct PlaylistMenuActionsView: View {
     let playlist: PlaylistDetailInfo
+    let downloadID: DownloadManager.PlaylistDownloadID
     var onEdit: () -> Void
     var onChangeCover: (() -> Void)? = nil
     var onDelete: (() -> Void)? = nil
@@ -17,13 +18,7 @@ struct PlaylistMenuActionsView: View {
     @ObservedObject private var downloadManager = DownloadManager.shared
 
     private var isPlaylistDownloading: Bool {
-        guard !playlist.songs.isEmpty else { return false }
-        return playlist.songs.contains { song in
-            if case .downloading = downloadManager.state(for: song.videoId) {
-                return true
-            }
-            return false
-        }
+        downloadManager.isDownloadingPlaylist(downloadID, songs: playlist.songs)
     }
 
     private var isPlaylistDownloaded: Bool {
@@ -66,10 +61,11 @@ struct PlaylistMenuActionsView: View {
             }
 
             if isPlaylistDownloading {
-                Button {} label: {
-                    Label("Downloading…", systemImage: "arrow.down.circle.fill")
+                Button {
+                    downloadManager.cancelPlaylistDownload(downloadID, songs: playlist.songs)
+                } label: {
+                    Label("Stop downloading", systemImage: "stop.circle")
                 }
-                .disabled(true)
             } else if isPlaylistDownloaded {
                 Button {} label: {
                     Label("Downloaded", systemImage: "checkmark.circle.fill")
@@ -77,9 +73,7 @@ struct PlaylistMenuActionsView: View {
                 .disabled(true)
             } else {
                 Button {
-                    for song in playlist.songs {
-                        Task { await downloadManager.download(song: song) }
-                    }
+                    downloadManager.downloadPlaylist(downloadID, songs: playlist.songs)
                 } label: {
                     Label("Download", systemImage: "arrow.down.circle")
                 }
@@ -120,14 +114,10 @@ struct PlaylistMoreSheet: View {
     @State private var showEditAlert = false
     @State private var editedName = ""
 
+    private var downloadID: DownloadManager.PlaylistDownloadID { .playlist(playlist.playlistId) }
+
     private var isPlaylistDownloading: Bool {
-        guard !playlist.songs.isEmpty else { return false }
-        return playlist.songs.contains { song in
-            if case .downloading = downloadManager.state(for: song.videoId) {
-                return true
-            }
-            return false
-        }
+        downloadManager.isDownloadingPlaylist(downloadID, songs: playlist.songs)
     }
 
     private var isPlaylistDownloaded: Bool {
@@ -160,10 +150,13 @@ struct PlaylistMoreSheet: View {
                 Divider()
                 if isPlaylistDownloading {
                     MenuRow(
-                        icon: "arrow.down.circle.fill",
-                        title: "Downloading…",
-                        subtitle: "Downloading songs for offline playback"
-                    ) { }
+                        icon: "stop.circle",
+                        title: "Stop downloading",
+                        subtitle: "Keep completed songs"
+                    ) {
+                        downloadManager.cancelPlaylistDownload(downloadID, songs: playlist.songs)
+                        dismiss()
+                    }
                 } else if isPlaylistDownloaded {
                     MenuRow(
                         icon: "checkmark.circle.fill",
@@ -176,7 +169,7 @@ struct PlaylistMoreSheet: View {
                         title: "Download",
                         subtitle: "Download all songs for offline playback"
                     ) {
-                        downloadAll()
+                        downloadManager.downloadPlaylist(downloadID, songs: playlist.songs)
                         dismiss()
                     }
                 }
@@ -234,12 +227,6 @@ struct PlaylistMoreSheet: View {
         let np = NowPlaying.shared
         np.queueSongs.append(contentsOf: playlist.songs)
         np.persistQueueState()
-    }
-
-    private func downloadAll() {
-        for song in playlist.songs {
-            Task { await DownloadManager.shared.download(song: song) }
-        }
     }
 
     private func share() {

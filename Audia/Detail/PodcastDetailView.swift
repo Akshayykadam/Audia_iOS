@@ -76,7 +76,7 @@ final class PodcastDetailViewModel: ObservableObject {
             )
             if SettingsStore.shared.autoDownloadNewEpisodes, !fresh.isEmpty {
                 for episode in fresh.prefix(10) {
-                    await DownloadManager.shared.download(song: episode.toSongItem())
+                    await DownloadManager.shared.download(song: episode.toSongItem(), isAutomatic: true)
                 }
             }
         } catch {

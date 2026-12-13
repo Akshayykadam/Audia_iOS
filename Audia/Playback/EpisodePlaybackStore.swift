@@ -102,13 +102,16 @@ actor EpisodePlaybackStore {
 
     // MARK: - Played tracking
 
-    func markPlayed(videoId: String) async {
+    func markPlayed(videoId: String, isPodcastEpisode: Bool = false) async {
         let entity: EpisodeEntity? = (try? await DatabaseService.shared.fetchOne(EpisodeEntity.self, key: videoId)) ?? nil
         if var entity {
             entity.isPlayed = true
             try? await DatabaseService.shared.save(entity)
         }
         clearPosition(videoId: videoId)
+        if entity != nil || isPodcastEpisode {
+            await DownloadManager.shared.removePlayedEpisodeDownload(videoId: videoId)
+        }
     }
 
     func syncKnownEpisodes(_ episodes: [EpisodeItem], podcastId: String?, podcastName: String?) async -> [EpisodeItem] {

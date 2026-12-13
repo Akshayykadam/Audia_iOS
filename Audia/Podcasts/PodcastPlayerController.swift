@@ -218,7 +218,7 @@ final class PodcastPlayerController: ObservableObject {
             self.cancelSleepTimerTask()
             if let finishedId {
                 Task { @MainActor in
-                    await EpisodePlaybackStore.shared.markPlayed(videoId: finishedId)
+                    await EpisodePlaybackStore.shared.markPlayed(videoId: finishedId, isPodcastEpisode: true)
                     NotificationCenter.default.post(name: .podcastPlaybackUpdated, object: nil)
                 }
             }
@@ -272,7 +272,12 @@ final class PodcastPlayerController: ObservableObject {
             claimRemoteCommands()
             assertAudioSession()
         }
-        audioEngine.setPaused(paused)
+        guard audioEngine.setPaused(paused) else {
+            desiredPlaying = false
+            errorMessage = "Audio playback could not start."
+            deactivateAudioSessionIfIdle()
+            return
+        }
         isPlaying = !paused
         if paused {
             stopProgressTimer()
@@ -480,7 +485,15 @@ final class PodcastPlayerController: ObservableObject {
                     normalizationDb: nil,
                     spatialMode: .off
                 )
-                self.audioEngine.loadAndPlay(url: streamURL, startAt: targetResume)
+                guard self.audioEngine.loadAndPlay(url: streamURL, startAt: targetResume) else {
+                    self.pendingVideoId = nil
+                    self.isLoading = false
+                    self.isPlaying = false
+                    self.desiredPlaying = false
+                    self.errorMessage = "Audio playback could not start."
+                    self.deactivateAudioSessionIfIdle()
+                    return
+                }
             } catch {
                 guard !Task.isCancelled, self.currentEpisode?.videoId == episode.videoId else { return }
                 self.isLoading = false

@@ -23,7 +23,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         supportedInterfaceOrientationsFor window: UIWindow?
     ) -> UIInterfaceOrientationMask {
-        return .portrait
+        let idiom = window?.traitCollection.userInterfaceIdiom ?? UIDevice.current.userInterfaceIdiom
+        return idiom == .pad ? .all : .portrait
     }
 }
 #endif
@@ -35,6 +36,7 @@ struct AudiaApp: App {
     #endif
     @StateObject private var settings = SettingsStore.shared
     private static var playbackSettingsCancellable: AnyCancellable?
+    private static var gaplessSessionCancellable: AnyCancellable?
 
     init() {
         SatoshiFontLoader.registerFonts()
@@ -149,8 +151,17 @@ struct AudiaApp: App {
         .sink {
             Task { @MainActor in
                 PlayerController.shared.applyPlaybackSettings()
+                PlayerController.shared.refreshGaplessNext()
             }
         }
+        Self.gaplessSessionCancellable = SyncPlayManager.shared.repository.$currentSession
+            .map { $0 != nil }
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { _ in
+                Task { @MainActor in PlayerController.shared.refreshGaplessNext() }
+            }
     }
 
     var body: some Scene {

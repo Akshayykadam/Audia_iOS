@@ -284,6 +284,14 @@ final class SettingsStore: ObservableObject {
         didSet { Self.defaults.set(autoDownloadNewEpisodes, forKey: Keys.autoDownloadNewEpisodes) }
     }
 
+    @Published var downloadLimitMB: Int {
+        didSet { Self.defaults.set(downloadLimitMB, forKey: Keys.downloadLimitMB) }
+    }
+
+    @Published var removePlayedEpisodeDownloads: Bool {
+        didSet { Self.defaults.set(removePlayedEpisodeDownloads, forKey: Keys.removePlayedEpisodeDownloads) }
+    }
+
     // MARK: - Sync
 
     @Published var syncArtists: Bool {
@@ -368,6 +376,8 @@ final class SettingsStore: ObservableObject {
         static let wifiOnlyDownloads = "settings.wifiOnlyDownloads"
         static let autoDownloadOnLike = "settings.autoDownloadOnLike"
         static let autoDownloadNewEpisodes = "settings.autoDownloadNewEpisodes"
+        static let downloadLimitMB = "settings.downloadLimitMB"
+        static let removePlayedEpisodeDownloads = "settings.removePlayedEpisodeDownloads"
         static let syncArtists = "settings.syncArtists"
         static let syncPlaylists = "settings.syncPlaylists"
         static let syncAlbums = "settings.syncAlbums"
@@ -450,6 +460,8 @@ final class SettingsStore: ObservableObject {
         wifiOnlyDownloads = Self.load(Keys.wifiOnlyDownloads, default: false)
         autoDownloadOnLike = Self.load(Keys.autoDownloadOnLike, default: false)
         autoDownloadNewEpisodes = Self.load(Keys.autoDownloadNewEpisodes, default: false)
+        downloadLimitMB = Self.load(Keys.downloadLimitMB, default: 0)
+        removePlayedEpisodeDownloads = Self.load(Keys.removePlayedEpisodeDownloads, default: false)
         syncArtists = Self.load(Keys.syncArtists, default: true)
         syncPlaylists = Self.load(Keys.syncPlaylists, default: true)
         syncAlbums = Self.load(Keys.syncAlbums, default: true)

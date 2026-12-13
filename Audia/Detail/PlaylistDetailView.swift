@@ -426,6 +426,11 @@ struct PlaylistDetailView: View {
         return entity.isEditable || entity.bookmarkedAt != nil
     }
 
+    private var playlistDownloadID: DownloadManager.PlaylistDownloadID {
+        if let route = viewModel.autoRoute { return .automatic(route) }
+        return .playlist(playlistId)
+    }
+
     var body: some View {
         ZStack(alignment: .top) {
             ScrollView {
@@ -578,6 +583,7 @@ struct PlaylistDetailView: View {
                 Menu {
                     PlaylistMenuActionsView(
                         playlist: playlist,
+                        downloadID: playlistDownloadID,
                         onEdit: {
                             renameText = playlist.title
                             showRenameAlert = true
@@ -603,6 +609,7 @@ struct PlaylistDetailView: View {
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
                 }
+                .accessibilityLabel("Playlist options")
             }
         }
     }
@@ -657,7 +664,7 @@ struct PlaylistDetailView: View {
                 }
 
                 if showDownload {
-                    PlaylistDownloadAllButton(songs: playlist.songs)
+                    PlaylistDownloadAllButton(songs: playlist.songs, downloadID: playlistDownloadID)
                 }
             }
         )
@@ -727,6 +734,8 @@ struct PlaylistDetailView: View {
                         .foregroundStyle(AudiaTheme.textSecondary)
                         .lineLimit(3)
                 }
+
+                PlaylistOfflineStatus(songs: playlist.songs, songCount: playlist.songCount)
 
                 HStack(alignment: .center, spacing: 8) {
                     PlaybackControlsView(
@@ -1107,16 +1116,7 @@ struct AddSongToPlaylistView: View {
 
                                 Spacer()
 
-                                if addingIds.contains(song.id) {
-                                    ProgressView()
-                                } else {
-                                    Button("Add") {
-                                        Task { await addSong(song) }
-                                    }
-                                    .font(.satoshi(.subheadline))
-                                    .buttonStyle(.borderedProminent)
-                                    .controlSize(.small)
-                                }
+                                addButton(for: song)
                             }
                             .padding(.vertical, 2)
                         }
@@ -1150,8 +1150,44 @@ struct AddSongToPlaylistView: View {
         }
     }
 
+    private func addButton(for song: SongEntity) -> some View {
+        let isAdding = addingIds.contains(song.id)
+
+        return Button {
+            Task { await addSong(song) }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .semibold))
+                Text("Add")
+                    .font(.satoshi(.footnote, weight: .bold))
+            }
+            .opacity(isAdding ? 0 : 1)
+            .overlay {
+                if isAdding {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(AudiaTheme.textPrimary)
+                }
+            }
+            .foregroundStyle(AudiaTheme.textPrimary)
+            .padding(.horizontal, 11)
+            .frame(minHeight: 34)
+            .background(AudiaTheme.textPrimary.opacity(0.08), in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(AudiaTheme.textPrimary.opacity(0.14))
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(BouncyScaleButtonStyle(scale: 0.95))
+        .disabled(isAdding)
+        .accessibilityLabel(isAdding ? Text("Adding \(song.title)") : Text("Add \(song.title)"))
+    }
+
     private func addSong(_ song: SongEntity) async {
-        addingIds.insert(song.id)
+        guard addingIds.insert(song.id).inserted else { return }
+        defer { addingIds.remove(song.id) }
         do {
             try await SyncBridge.mutations.addToPlaylist(playlistId: playlistId, songId: song.id)
             try? await DatabaseService.shared.write { db in
@@ -1166,21 +1202,42 @@ struct AddSongToPlaylistView: View {
         } catch {
             Log.addSong.error("Failed to add song: \(error)")
         }
-        addingIds.remove(song.id)
     }
 }
 
 /// Liquid Glass download-all button for playlist headers with aggregate progress ring.
+private struct PlaylistOfflineStatus: View {
+    let songs: [SongItem]
+    let songCount: Int
+    @ObservedObject private var downloadManager = DownloadManager.shared
+
+    var body: some View {
+        let downloaded = songs.filter { downloadManager.isDownloaded(videoId: $0.videoId) }.count
+        let total = max(songCount, songs.count)
+        if downloaded > 0 {
+            Label {
+                if downloaded == total {
+                    Text("Available offline")
+                } else {
+                    Text("\(downloaded) of \(total) songs downloaded")
+                }
+            } icon: {
+                Image(systemName: downloaded == total ? "checkmark.circle.fill" : "arrow.down.circle")
+            }
+            .font(.satoshi(.subheadline, weight: .medium))
+            .foregroundStyle(AudiaTheme.textSecondary)
+        }
+    }
+}
+
 private struct PlaylistDownloadAllButton: View {
     let songs: [SongItem]
+    let downloadID: DownloadManager.PlaylistDownloadID
     @ObservedObject private var downloadManager = DownloadManager.shared
-    @State private var isBatchDownloading = false
-    @State private var downloadTask: Task<Void, Never>?
 
     private var stats: (downloaded: Int, downloading: Bool, progress: Double) {
         guard !songs.isEmpty else { return (0, false, 0) }
         var downloaded = 0
-        var active = false
         var totalProgress = 0.0
 
         for song in songs {
@@ -1189,13 +1246,16 @@ private struct PlaylistDownloadAllButton: View {
                 downloaded += 1
                 totalProgress += 1.0
             case .downloading(let fraction):
-                active = true
                 totalProgress += min(max(fraction, 0), 1)
             case .notStarted, .failed:
                 break
             }
         }
-        return (downloaded, active || isBatchDownloading, totalProgress / Double(songs.count))
+        return (
+            downloaded,
+            downloadManager.isDownloadingPlaylist(downloadID, songs: songs),
+            totalProgress / Double(songs.count)
+        )
     }
 
     var body: some View {
@@ -1205,30 +1265,9 @@ private struct PlaylistDownloadAllButton: View {
         Button {
             Haptics.light()
             if s.downloading {
-                downloadTask?.cancel()
-                downloadTask = nil
-                isBatchDownloading = false
-                for song in songs {
-                    if case .downloading = downloadManager.state(for: song.videoId) {
-                        downloadManager.cancel(videoId: song.videoId)
-                    }
-                }
-                return
-            }
-            guard !allDownloaded else { return }
-            isBatchDownloading = true
-            let targets = songs
-            downloadTask = Task {
-                for song in targets {
-                    if Task.isCancelled { break }
-                    if !downloadManager.isDownloaded(videoId: song.videoId) {
-                        await downloadManager.download(song: song)
-                    }
-                }
-                await MainActor.run {
-                    isBatchDownloading = false
-                    downloadTask = nil
-                }
+                downloadManager.cancelPlaylistDownload(downloadID, songs: songs)
+            } else if !allDownloaded {
+                downloadManager.downloadPlaylist(downloadID, songs: songs)
             }
         } label: {
             ZStack {

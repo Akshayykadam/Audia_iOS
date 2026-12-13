@@ -65,7 +65,7 @@ class LikeStore: ObservableObject {
         NotificationCenter.default.post(name: .personalizationDataUpdated, object: nil)
 
         if target, SettingsStore.shared.autoDownloadOnLike {
-            await DownloadManager.shared.download(song: song)
+            await DownloadManager.shared.download(song: song, isAutomatic: true)
         }
     }
 }

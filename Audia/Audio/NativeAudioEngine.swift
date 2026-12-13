@@ -180,6 +180,10 @@ private final class RenderDSPState: @unchecked Sendable {
     let decoderFinished = CompatAtomic<Bool>(false)
     let eofDelivered = CompatAtomic<Bool>(false)
     let isBuffering = CompatAtomic<Bool>(false)
+    let decodeFailed = CompatAtomic<Bool>(false)
+    let errorDelivered = CompatAtomic<Bool>(false)
+    let requestedGeneration = CompatAtomic<Int>(0)
+    let bufferedGeneration = CompatAtomic<Int>(0)
 
     // Clock tracking (source frames consumed at 48 kHz)
     let baseTimeHundredthsMs = CompatAtomic<Int64>(0) // time * 100_000 for lock-free double precision
@@ -197,8 +201,6 @@ private final class RenderDSPState: @unchecked Sendable {
     private var delayCursor = 0
 
     private let decodeCondition = NSCondition()
-
-    var onEndOfFile: (@Sendable () -> Void)?
 
     init() {
         delayL = .allocate(capacity: delayCapacity)
@@ -265,23 +267,36 @@ private final class RenderDSPState: @unchecked Sendable {
         delayCursor = 0
         decoderFinished.store(false, ordering: .releasing)
         eofDelivered.store(false, ordering: .releasing)
+        isBuffering.store(true, ordering: .releasing)
     }
 
     func endFlush() {
         isFlushing.store(false, ordering: .sequentiallyConsistent)
     }
 
-    func render(frameCount: Int, outL: UnsafeMutablePointer<Float>, outR: UnsafeMutablePointer<Float>) {
+    func render(frameCount: Int, outL: UnsafeMutablePointer<Float>, outR: UnsafeMutablePointer<Float>) -> Int? {
         inRender.store(true, ordering: .sequentiallyConsistent)
         defer { inRender.store(false, ordering: .sequentiallyConsistent) }
 
-        if isFlushing.load(ordering: .sequentiallyConsistent) || isPaused.load(ordering: .acquiring) {
+        let generation = bufferedGeneration.load(ordering: .acquiring)
+        if isFlushing.load(ordering: .sequentiallyConsistent)
+            || generation != requestedGeneration.load(ordering: .acquiring)
+            || isPaused.load(ordering: .acquiring) {
             outL.initialize(repeating: 0, count: frameCount)
             outR.initialize(repeating: 0, count: frameCount)
-            return
+            return nil
         }
 
-        let readCount = ring.read(leftDst: outL, rightDst: outR, count: frameCount)
+        var readCount = ring.read(leftDst: outL, rightDst: outR, count: frameCount)
+        let finished = decoderFinished.load(ordering: .acquiring)
+        if finished, readCount < frameCount {
+            // A decoder can publish its final frames between the first read and EOF.
+            readCount += ring.read(
+                leftDst: outL + readCount,
+                rightDst: outR + readCount,
+                count: frameCount - readCount
+            )
+        }
         if readCount > 0 {
             isBuffering.store(false, ordering: .releasing)
             _ = framesRendered.add(Int64(readCount), ordering: .relaxed)
@@ -290,17 +305,22 @@ private final class RenderDSPState: @unchecked Sendable {
         if readCount < frameCount {
             (outL + readCount).initialize(repeating: 0, count: frameCount - readCount)
             (outR + readCount).initialize(repeating: 0, count: frameCount - readCount)
-            if decoderFinished.load(ordering: .acquiring) {
-                if !eofDelivered.exchange(true, ordering: .acquiringAndReleasing) {
-                    onEndOfFile?()
-                }
-            } else {
+            if !finished {
                 isBuffering.store(true, ordering: .releasing)
             }
         }
 
-        guard readCount > 0 else { return }
+        if readCount > 0 {
+            applySpatialDSP(readCount, outL: outL, outR: outR)
+        }
+        if finished, readCount < frameCount,
+           !eofDelivered.exchange(true, ordering: .acquiringAndReleasing) {
+            return readCount
+        }
+        return nil
+    }
 
+    private func applySpatialDSP(_ readCount: Int, outL: UnsafeMutablePointer<Float>, outR: UnsafeMutablePointer<Float>) {
         let mode = spatialMode.load(ordering: .acquiring)
         guard mode != 0 else { return }
 
@@ -350,6 +370,51 @@ private final class RenderDSPState: @unchecked Sendable {
     }
 }
 
+private final class RenderOutput: @unchecked Sendable {
+    private struct Tracks {
+        var current: RenderDSPState
+        var next: RenderDSPState?
+    }
+
+    private let tracks: OSAllocatedUnfairLock<Tracks>
+    var onTransition: (@Sendable (RenderDSPState, RenderDSPState?) -> Void)?
+
+    init(current: RenderDSPState) {
+        tracks = OSAllocatedUnfairLock(initialState: Tracks(current: current))
+    }
+
+    func replaceCurrent(with dsp: RenderDSPState) {
+        tracks.withLock { $0 = Tracks(current: dsp) }
+    }
+
+    func stage(_ dsp: RenderDSPState?) {
+        tracks.withLock { $0.next = dsp }
+    }
+
+    func isRendering(_ dsp: RenderDSPState) -> Bool {
+        tracks.withLock { $0.current === dsp }
+    }
+
+    func render(frameCount: Int, outL: UnsafeMutablePointer<Float>, outR: UnsafeMutablePointer<Float>) {
+        let current = tracks.withLock { $0.current }
+        guard let frames = current.render(frameCount: frameCount, outL: outL, outR: outR) else { return }
+
+        let next = tracks.withLock { tracks -> RenderDSPState? in
+            guard tracks.current === current, current.eofDelivered.load(ordering: .acquiring), let next = tracks.next,
+                  !next.decodeFailed.load(ordering: .acquiring) else { return nil }
+            let required = next.decoderFinished.load(ordering: .acquiring) ? frameCount - frames : max(frameCount, 4_096)
+            guard next.ring.availableToRead >= required else { return nil }
+            tracks.current = next
+            tracks.next = nil
+            return next
+        }
+        if let next {
+            _ = next.render(frameCount: frameCount - frames, outL: outL + frames, outR: outR + frames)
+        }
+        onTransition?(current, next)
+    }
+}
+
 // MARK: - NativeAudioEngine
 
 @MainActor
@@ -357,7 +422,8 @@ final class NativeAudioEngine {
     nonisolated static let engineSampleRate: Double = 48_000
 
     private let engine = AVAudioEngine()
-    private let dsp = RenderDSPState()
+    private var dsp = RenderDSPState()
+    private lazy var output = RenderOutput(current: dsp)
     private let eqNode = AVAudioUnitEQ(numberOfBands: equalizerFrequencies.count)
     private let timePitch = AVAudioUnitTimePitch()
     private let peakLimiter: AVAudioUnitEffect
@@ -372,6 +438,19 @@ final class NativeAudioEngine {
     private let decodeQueue = DispatchQueue(label: "com.akshayysk.NativeAudioEngine.decode", qos: .userInitiated)
     private var activeGeneration = 0
     private var activeSession: DecodeSessionState?
+    private final class PreparedTrack: Sendable {
+        let id: String
+        let url: String
+        let dsp = RenderDSPState()
+        let session = DecodeSessionState()
+        let duration = CompatAtomic<TimeInterval>(0)
+
+        init(id: String, url: String) {
+            self.id = id
+            self.url = url
+        }
+    }
+    private var preparedTrack: PreparedTrack?
 
     private(set) var isPlaying = false
     private(set) var isLoading = false
@@ -392,6 +471,7 @@ final class NativeAudioEngine {
 
     var onLoaded: ((TimeInterval) -> Void)?
     var onEndOfFile: ((Bool) -> Void)? // isError
+    var onGaplessTransition: ((String, TimeInterval) -> Void)?
     var onDurationUpdated: ((TimeInterval) -> Void)?
 
     init() {
@@ -409,7 +489,7 @@ final class NativeAudioEngine {
     }
 
     private func setupGraph() {
-        let dspRef = dsp
+        let output = output
         let source = AVAudioSourceNode(format: graphFormat) { _, _, frameCount, audioBufferList -> OSStatus in
             let abl = UnsafeMutableAudioBufferListPointer(audioBufferList)
             guard abl.count >= 2,
@@ -417,20 +497,37 @@ final class NativeAudioEngine {
                   let ptrR = abl[1].mData?.assumingMemoryBound(to: Float.self) else {
                 return noErr
             }
-            dspRef.render(frameCount: Int(frameCount), outL: ptrL, outR: ptrR)
+            output.render(frameCount: Int(frameCount), outL: ptrL, outR: ptrR)
             return noErr
         }
         self.sourceNode = source
 
-        dspRef.onEndOfFile = { [weak self] in
+        output.onTransition = { [weak self] previous, next in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.dsp.wakeDecoder()
+                guard let self, self.dsp === previous,
+                      previous.eofDelivered.load(ordering: .acquiring) else { return }
+                previous.wakeDecoder()
+                if let next, let prepared = self.preparedTrack, prepared.dsp === next {
+                    self.preparedTrack = nil
+                    self.activeGeneration &+= 1
+                    self.dsp = next
+                    self.activeSession = prepared.session
+                    self.currentURL = prepared.url
+                    self.duration = prepared.duration.load(ordering: .acquiring)
+                    self.isSeeking = false
+                    self.onGaplessTransition?(prepared.id, self.duration)
+                    if next.decodeFailed.load(ordering: .acquiring) {
+                        self.stopAfterDecodeError()
+                    }
+                    return
+                }
+                self.discardPreparedTrack()
                 guard self.isPlaying else { return }
                 self.isPlaying = false
                 self.dsp.isPaused.store(true, ordering: .releasing)
                 if self.engine.isRunning {
-                    self.engine.stop()
+                    // The next queued song can reuse the prepared audio graph.
+                    self.engine.pause()
                 }
                 self.onEndOfFile?(false)
             }
@@ -464,7 +561,6 @@ final class NativeAudioEngine {
         engine.connect(peakLimiter, to: engine.mainMixerNode, format: graphFormat)
 
         configurePeakLimiter()
-        engine.prepare()
     }
 
     private func configurePeakLimiter() {
@@ -494,23 +590,32 @@ final class NativeAudioEngine {
         }
     }
 
-    private func startEngineIfNeeded() {
-        guard !engine.isRunning else { return }
+    @discardableResult
+    private func startEngineIfNeeded() -> Bool {
+        guard !engine.isRunning else { return true }
         do {
             engine.prepare()
             try engine.start()
+            return true
         } catch {
             Log.player.error("AVAudioEngine start failed: \(error.localizedDescription)")
+            return false
         }
     }
 
     // MARK: - Public Control
 
-    func loadAndPlay(url: String, startAt: TimeInterval = 0) {
+    func loadAndPlay(url: String, startAt: TimeInterval = 0) -> Bool {
+        discardPreparedTrack(force: true)
         activeGeneration &+= 1
         let gen = activeGeneration
         activeSession?.cancel()
         dsp.wakeDecoder()
+        let spatialMode = dsp.spatialMode.load(ordering: .acquiring)
+        dsp = RenderDSPState()
+        dsp.spatialMode.store(spatialMode, ordering: .releasing)
+        dsp.requestedGeneration.store(gen, ordering: .releasing)
+        output.replaceCurrent(with: dsp)
 
         let session = DecodeSessionState()
         activeSession = session
@@ -521,17 +626,25 @@ final class NativeAudioEngine {
         isPlaying = true
         duration = 0
 
-        dsp.beginFlush()
-        dsp.setClockBase(startAt)
         dsp.isPaused.store(false, ordering: .releasing)
-        dsp.endFlush()
 
-        startEngineIfNeeded()
+        guard startEngineIfNeeded() else {
+            stop()
+            return false
+        }
 
         let dspRef = dsp
         let caPath = Bundle.main.path(forResource: "cacert", ofType: "pem")
 
         decodeQueue.async { [weak self] in
+            guard !session.cancelled.load(ordering: .acquiring) else { return }
+            // The previous decoder may still be writing when cancellation is requested.
+            // Reset the buffer on the same queue after that decoder has exited.
+            dspRef.beginFlush()
+            dspRef.setClockBase(startAt)
+            dspRef.bufferedGeneration.store(gen, ordering: .releasing)
+            dspRef.endFlush()
+
             Self.runDecodeLoop(
                 urlString: url,
                 startAt: startAt,
@@ -562,36 +675,97 @@ final class NativeAudioEngine {
                 onError: {
                     Task { @MainActor [weak self] in
                         guard let self, self.activeGeneration == gen else { return }
-                        self.isLoading = false
-                        self.isSeeking = false
-                        self.isPlaying = false
-                        self.dsp.isPaused.store(true, ordering: .releasing)
-                        if self.engine.isRunning {
-                            self.engine.stop()
+                        self.stopAfterDecodeError()
+                    }
+                }
+            )
+        }
+        return true
+    }
+
+    func prepareNext(id: String, url: String) {
+        discardPreparedTrack()
+        guard preparedTrack == nil else { return }
+        let track = PreparedTrack(id: id, url: url)
+        preparedTrack = track
+        track.dsp.spatialMode.store(dsp.spatialMode.load(ordering: .acquiring), ordering: .releasing)
+        track.dsp.isPaused.store(false, ordering: .releasing)
+        output.stage(track.dsp)
+
+        let caPath = Bundle.main.path(forResource: "cacert", ofType: "pem")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard !track.session.cancelled.load(ordering: .acquiring) else { return }
+            Self.runDecodeLoop(
+                urlString: url,
+                startAt: 0,
+                caPath: caPath,
+                session: track.session,
+                dsp: track.dsp,
+                onDuration: { track.duration.store($0, ordering: .releasing) },
+                onReady: { track.duration.store($0, ordering: .releasing) },
+                onSeekCompleted: {
+                    Task { @MainActor [weak self] in
+                        guard self?.dsp === track.dsp else { return }
+                        self?.isSeeking = false
+                    }
+                },
+                onError: {
+                    track.dsp.decodeFailed.store(true, ordering: .releasing)
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        if self.dsp === track.dsp {
+                            self.stopAfterDecodeError()
+                        } else if self.preparedTrack === track, !self.output.isRendering(track.dsp) {
+                            self.discardPreparedTrack()
                         }
-                        self.dsp.wakeDecoder()
-                        self.onEndOfFile?(true)
                     }
                 }
             )
         }
     }
 
-    func setPaused(_ paused: Bool) {
+    func discardPreparedTrack(force: Bool = false) {
+        output.stage(nil)
+        guard let track = preparedTrack, force || !output.isRendering(track.dsp) else { return }
+        preparedTrack = nil
+        track.session.cancel()
+        track.dsp.wakeDecoder()
+    }
+
+    private func stopAfterDecodeError() {
+        guard !dsp.errorDelivered.exchange(true, ordering: .acquiringAndReleasing) else { return }
+        isLoading = false
+        isSeeking = false
+        isPlaying = false
+        dsp.isPaused.store(true, ordering: .releasing)
+        engine.stop()
+        dsp.wakeDecoder()
+        discardPreparedTrack()
+        onEndOfFile?(true)
+    }
+
+    @discardableResult
+    func setPaused(_ paused: Bool) -> Bool {
+        guard paused || startEngineIfNeeded() else { return false }
         isPlaying = !paused
         dsp.isPaused.store(paused, ordering: .releasing)
+        if let prepared = preparedTrack, output.isRendering(prepared.dsp) {
+            prepared.dsp.isPaused.store(paused, ordering: .releasing)
+        }
         if paused {
             if engine.isRunning {
                 engine.stop()
             }
         } else {
             dsp.wakeDecoder()
-            startEngineIfNeeded()
         }
+        return true
     }
 
     func stop() {
+        discardPreparedTrack(force: true)
         activeGeneration &+= 1
+        dsp.requestedGeneration.store(activeGeneration, ordering: .releasing)
         activeSession?.cancel()
         activeSession = nil
         isPlaying = false
@@ -599,9 +773,8 @@ final class NativeAudioEngine {
         isSeeking = false
         currentURL = nil
         dsp.isPaused.store(true, ordering: .releasing)
+        output.replaceCurrent(with: dsp)
         dsp.wakeDecoder()
-        dsp.beginFlush()
-        dsp.endFlush()
         if engine.isRunning {
             engine.stop()
         }
@@ -687,6 +860,7 @@ final class NativeAudioEngine {
         case .concertHall: modeInt = 4
         }
         dsp.spatialMode.store(modeInt, ordering: .releasing)
+        preparedTrack?.dsp.spatialMode.store(modeInt, ordering: .releasing)
     }
 
     // MARK: - FFmpeg Decode Worker
@@ -734,6 +908,13 @@ final class NativeAudioEngine {
             av_dict_set(&dict, "reconnect_delay_max", "5", 0)
             av_dict_set(&dict, "rw_timeout", "15000000", 0)
             av_dict_set(&dict, "http_persistent", "1", 0)
+            if let host = URL(string: openPath)?.host,
+               host == "googlevideo.com" || host.hasSuffix(".googlevideo.com") {
+                // Media hosts may accept bounded byte ranges while rejecting an open-ended read.
+                av_dict_set(&dict, "request_size", "524288", 0)
+                av_dict_set(&dict, "short_seek_size", "524288", 0)
+                av_dict_set(&dict, "multiple_requests", "1", 0)
+            }
         }
 
         let openRet = avformat_open_input(&fmtCtx, openPath, nil, &dict)

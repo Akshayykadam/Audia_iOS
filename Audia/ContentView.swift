@@ -7,7 +7,6 @@ import Combine
 import SwiftUI
 
 struct ContentView: View {
-    @EnvironmentObject private var settings: SettingsStore
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var router = AppRouter.shared
     @ObservedObject private var nowPlaying = NowPlaying.shared
@@ -16,6 +15,9 @@ struct ContentView: View {
     @State private var selectedTab = 0
     @State private var visitedTabs: Set<Int> = [0]
     @State private var isExpanded = false
+    @State private var isPlayerPaneVisible = true
+    @State private var playerPanePodcastOverride: Bool?
+    @State private var showDownloadStorageLimit = false
     @StateObject private var scrollState = MiniPlayerScrollState()
 
     private var shouldShowPodcastMiniPlayer: Bool {
@@ -24,116 +26,122 @@ struct ContentView: View {
         return !nowPlaying.isBarPresented
     }
 
+    private var playerPaneShowsPodcast: Bool {
+        guard podcastPlayer.currentEpisode != nil else { return false }
+        return playerPanePodcastOverride ?? (podcastPlayer.isActiveAudioSession || !nowPlaying.isBarPresented)
+    }
+
     var body: some View {
         GeometryReader { proxy in
-            let bottomInset = proxy.safeAreaInsets.bottom
+            let isPad = UIDevice.current.userInterfaceIdiom == .pad
+            let usesSidebar = isPad && proxy.size.width >= 680
+            let supportsPlayerPane = usesSidebar && proxy.size.width >= 1_060
+            let hasPlayer = shouldShowPodcastMiniPlayer || nowPlaying.isBarPresented
+            let showsPlayerPane = supportsPlayerPane && isPlayerPaneVisible && hasPlayer
+            let showsPlayerOverlay = !supportsPlayerPane && (isExpanded || podcastPlayer.isFullPlayerPresented)
 
-            ZStack {
-                ZStack {
-                    HomeScreenView()
-                        .opacity(selectedTab == 0 ? 1 : 0)
-                        .allowsHitTesting(selectedTab == 0)
-
-                    if visitedTabs.contains(1) || selectedTab == 1 {
-                        SearchView()
-                            .opacity(selectedTab == 1 ? 1 : 0)
-                            .allowsHitTesting(selectedTab == 1)
-                    }
-
-                    if visitedTabs.contains(2) || selectedTab == 2 {
-                        PodcastsView()
-                            .opacity(selectedTab == 2 ? 1 : 0)
-                            .allowsHitTesting(selectedTab == 2)
-                    }
-
-                    if visitedTabs.contains(3) || selectedTab == 3 {
-                        LibraryView()
-                            .opacity(selectedTab == 3 ? 1 : 0)
-                            .allowsHitTesting(selectedTab == 3)
-                    }
-                }
-                .animation(.easeInOut(duration: 0.16), value: selectedTab)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(AudiaTheme.background.ignoresSafeArea())
-            }
-            .overlay(alignment: .bottom) {
-                let hasMiniPlayer = shouldShowPodcastMiniPlayer || nowPlaying.isBarPresented
-                let bottomScrimHeight: CGFloat = (hasMiniPlayer && router.isAtRootTab)
-                    ? 150
-                    : ((hasMiniPlayer || router.isAtRootTab) ? 115 : 72)
-
-                ZStack(alignment: .bottom) {
-                    AudiaBottomFadeScrim(height: bottomScrimHeight)
-                        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: bottomScrimHeight)
-
-                    // Floating 72pt Mini Player above the detached-Search Liquid Glass tab bar
-                    VStack(spacing: 8) {
-                        if shouldShowPodcastMiniPlayer {
-                            PodcastMiniPlayerBar {
-                                UIApplication.shared.sendAction(
-                                    #selector(UIResponder.resignFirstResponder),
-                                    to: nil,
-                                    from: nil,
-                                    for: nil
-                                )
-                                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                                    podcastPlayer.isFullPlayerPresented = true
-                                }
+            HStack(spacing: 0) {
+                if usesSidebar {
+                    AudiaSidebar(
+                        selectedTab: $selectedTab,
+                        hasPlayer: hasPlayer,
+                        isPlayerPaneVisible: showsPlayerPane,
+                        onPlayer: {
+                            if supportsPlayerPane {
+                                if !isPlayerPaneVisible { playerPanePodcastOverride = nil }
+                                isPlayerPaneVisible.toggle()
+                            } else {
+                                openPlayer(podcast: shouldShowPodcastMiniPlayer, inPane: false)
                             }
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                        } else if nowPlaying.isBarPresented {
-                            MiniPlayerBarView(overrideColorScheme: colorScheme, onExpand: {
-                                UIApplication.shared.sendAction(
-                                    #selector(UIResponder.resignFirstResponder),
-                                    to: nil,
-                                    from: nil,
-                                    for: nil
-                                )
-                                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                                    isExpanded = true
-                                }
-                            })
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        },
+                        onSettings: {
+                            if !router.isSettingsActive { router.open(.settings) }
                         }
+                    )
+                    .frame(width: proxy.size.width < 900 ? 172 : 200)
 
-                        if router.isAtRootTab {
-                            AudiaSolidTabBar(selectedTab: $selectedTab)
-                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                    Divider()
+                }
+
+                tabContent
+                    .environment(\.appBottomClearanceOverride, usesSidebar ? (hasPlayer && !showsPlayerPane ? 104 : 24) : nil)
+                    .overlay(alignment: .bottom) {
+                        if showsPlayerPane {
+                            AudiaBottomFadeScrim(height: 115)
+                                .ignoresSafeArea(edges: .bottom)
+                        } else {
+                            bottomControls(
+                                showsTabBar: !usesSidebar && router.isAtRootTab,
+                                inPane: supportsPlayerPane,
+                                bottomInset: proxy.safeAreaInsets.bottom
+                            )
                         }
                     }
-                    .padding(.bottom, {
-                        let controlsBottomPadding: CGFloat = bottomInset > 0 ? 18 : 10
-                        return router.isAtRootTab ? controlsBottomPadding : (bottomInset > 0 ? bottomInset + 6 : 14)
-                    }())
-                    .animation(.spring(response: 0.35, dampingFraction: 0.85), value: router.isAtRootTab)
+
+                if showsPlayerPane {
+                    playerPanel(
+                        podcast: playerPaneShowsPodcast,
+                        presentation: .sidebar,
+                        onCollapse: { isPlayerPaneVisible = false }
+                    )
+                    .frame(width: min(390, max(328, proxy.size.width * 0.30)))
+                    .padding(.vertical, 12)
+                    .padding(.leading, 8)
+                    .padding(.trailing, 12)
+                    .accessibilityIdentifier("ipad-now-playing-pane")
                 }
-                .ignoresSafeArea(.keyboard, edges: .bottom)
             }
+            .accessibilityHidden(showsPlayerOverlay)
+            .overlay {
+                if showsPlayerOverlay {
+                    let isPodcast = podcastPlayer.isFullPlayerPresented
+                    if isPad {
+                        ZStack {
+                            Color.black.opacity(0.44)
+                                .ignoresSafeArea()
+                                .onTapGesture { collapsePlayerOverlay() }
+                                .accessibilityHidden(true)
+
+                            playerPanel(podcast: isPodcast, presentation: .card, onCollapse: collapsePlayerOverlay)
+                                .frame(
+                                    width: max(1, min(492, proxy.size.width - 32)),
+                                    height: max(1, min(740, proxy.size.height - 36))
+                                )
+                                .accessibilityElement(children: .contain)
+                                .accessibilityIdentifier("ipad-now-playing-card")
+                                .accessibilityAction(.escape, collapsePlayerOverlay)
+                        }
+                        .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    } else {
+                        playerContent(podcast: isPodcast, onCollapse: collapsePlayerOverlay)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+            }
+            .background(AudiaTheme.background.ignoresSafeArea())
             .ignoresSafeArea(edges: .bottom)
+            .onChange(of: supportsPlayerPane) { supportsPane in
+                if supportsPane, isExpanded || podcastPlayer.isFullPlayerPresented {
+                    playerPanePodcastOverride = podcastPlayer.isFullPlayerPresented
+                    isPlayerPaneVisible = true
+                    collapsePlayerOverlay()
+                }
+            }
+            .onChange(of: podcastPlayer.isFullPlayerPresented) { isPresented in
+                if supportsPlayerPane && isPresented {
+                    playerPanePodcastOverride = true
+                    isPlayerPaneVisible = true
+                    podcastPlayer.isFullPlayerPresented = false
+                }
+            }
+            .onReceive(router.$playerExpandToken.dropFirst()) { _ in
+                guard nowPlaying.isBarPresented else { return }
+                openPlayer(podcast: false, inPane: supportsPlayerPane)
+            }
         }
         .toggleStyle(.amoled)
-        .overlay {
-            if podcastPlayer.isFullPlayerPresented {
-                PodcastFullPlayerView(
-                    onCollapse: {
-                        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                            podcastPlayer.isFullPlayerPresented = false
-                        }
-                    },
-                    onOpenShow: { showBrowseId in
-                        router.open(.podcast(browseId: showBrowseId))
-                    }
-                )
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else if isExpanded {
-                FullPlayerView(onCollapse: {
-                    withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                        isExpanded = false
-                    }
-                })
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
+        .onChange(of: nowPlaying.videoId) { _ in playerPanePodcastOverride = nil }
+        .onChange(of: podcastPlayer.isActiveAudioSession) { _ in playerPanePodcastOverride = nil }
         .environmentObject(scrollState)
         .onAppear { AppRouter.shared.selectedTabIndex = selectedTab }
         .onChange(of: selectedTab) { newValue in
@@ -154,12 +162,6 @@ struct ContentView: View {
                     isExpanded = false
                     podcastPlayer.isFullPlayerPresented = false
                 }
-            }
-        }
-        .onReceive(AppRouter.shared.$playerExpandToken.dropFirst()) { _ in
-            guard nowPlaying.isBarPresented else { return }
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                isExpanded = true
             }
         }
         .simultaneousGesture(backSwipeGesture)
@@ -183,6 +185,14 @@ struct ContentView: View {
             }
         }
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: syncPlay.isModalPresented)
+        .onReceive(NotificationCenter.default.publisher(for: .downloadStorageLimitReached)) { _ in
+            showDownloadStorageLimit = true
+        }
+        .alert("Download Storage Limit", isPresented: $showDownloadStorageLimit) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Free up space or raise the storage limit in Settings to download this track.")
+        }
         .alert(
             "Listen Together",
             isPresented: Binding(
@@ -195,6 +205,123 @@ struct ContentView: View {
             }
         } message: {
             Text(syncPlay.sessionTerminationNotice ?? "")
+        }
+    }
+
+    private var tabContent: some View {
+        ZStack {
+            HomeScreenView()
+                .opacity(selectedTab == 0 ? 1 : 0)
+                .allowsHitTesting(selectedTab == 0)
+                .accessibilityHidden(selectedTab != 0)
+
+            if visitedTabs.contains(1) || selectedTab == 1 {
+                SearchView()
+                    .opacity(selectedTab == 1 ? 1 : 0)
+                    .allowsHitTesting(selectedTab == 1)
+                    .accessibilityHidden(selectedTab != 1)
+            }
+
+            if visitedTabs.contains(2) || selectedTab == 2 {
+                PodcastsView()
+                    .opacity(selectedTab == 2 ? 1 : 0)
+                    .allowsHitTesting(selectedTab == 2)
+                    .accessibilityHidden(selectedTab != 2)
+            }
+
+            if visitedTabs.contains(3) || selectedTab == 3 {
+                LibraryView()
+                    .opacity(selectedTab == 3 ? 1 : 0)
+                    .allowsHitTesting(selectedTab == 3)
+                    .accessibilityHidden(selectedTab != 3)
+            }
+        }
+        .animation(.easeInOut(duration: 0.16), value: selectedTab)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func bottomControls(showsTabBar: Bool, inPane: Bool, bottomInset: CGFloat) -> some View {
+        let hasMiniPlayer = shouldShowPodcastMiniPlayer || nowPlaying.isBarPresented
+        if hasMiniPlayer || showsTabBar {
+            let scrimHeight: CGFloat = hasMiniPlayer && showsTabBar ? 150 : 115
+
+            ZStack(alignment: .bottom) {
+                AudiaBottomFadeScrim(height: scrimHeight)
+                    .animation(.spring(response: 0.35, dampingFraction: 0.85), value: scrimHeight)
+
+                VStack(spacing: 8) {
+                    if shouldShowPodcastMiniPlayer {
+                        PodcastMiniPlayerBar { openPlayer(podcast: true, inPane: inPane) }
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if nowPlaying.isBarPresented {
+                        MiniPlayerBarView(overrideColorScheme: colorScheme) {
+                            openPlayer(podcast: false, inPane: inPane)
+                        }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+
+                    if showsTabBar {
+                        AudiaSolidTabBar(selectedTab: $selectedTab)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .padding(.bottom, showsTabBar ? (bottomInset > 0 ? 18 : 10) : (bottomInset > 0 ? bottomInset + 6 : 14))
+                .animation(.spring(response: 0.35, dampingFraction: 0.85), value: showsTabBar)
+            }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
+        }
+    }
+
+    @ViewBuilder
+    private func playerContent(
+        podcast: Bool,
+        presentation: NowPlayingPanelPresentation? = nil,
+        onCollapse: @escaping () -> Void
+    ) -> some View {
+        if podcast {
+            PodcastFullPlayerView(onCollapse: onCollapse, panelPresentation: presentation) { showBrowseId in
+                router.open(.podcast(browseId: showBrowseId))
+            }
+        } else {
+            FullPlayerView(onCollapse: onCollapse, panelPresentation: presentation)
+        }
+    }
+
+    private func playerPanel(
+        podcast: Bool,
+        presentation: NowPlayingPanelPresentation,
+        onCollapse: @escaping () -> Void
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: presentation == .card ? 28 : 24)
+        return playerContent(podcast: podcast, presentation: presentation, onCollapse: onCollapse)
+            .background(AudiaTheme.surfaceElevated)
+            .clipShape(shape)
+            .overlay {
+                shape.strokeBorder(AudiaTheme.surfaceBorder.opacity(0.8))
+                    .allowsHitTesting(false)
+            }
+            .shadow(color: presentation == .card ? .black.opacity(0.22) : .clear, radius: 24, y: 8)
+    }
+
+    private func openPlayer(podcast: Bool, inPane: Bool) {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+            if inPane {
+                playerPanePodcastOverride = podcast
+                isPlayerPaneVisible = true
+            } else if podcast {
+                podcastPlayer.isFullPlayerPresented = true
+            } else {
+                isExpanded = true
+            }
+        }
+    }
+
+    private func collapsePlayerOverlay() {
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+            isExpanded = false
+            podcastPlayer.isFullPlayerPresented = false
         }
     }
 
@@ -213,6 +340,100 @@ struct ContentView: View {
                 Haptics.light()
                 router.popActiveRoute()
             }
+    }
+}
+
+private struct AudiaSidebar: View {
+    @Binding var selectedTab: Int
+    let hasPlayer: Bool
+    let isPlayerPaneVisible: Bool
+    let onPlayer: () -> Void
+    let onSettings: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Audia")
+                .font(.satoshi(.title, weight: .bold))
+                .foregroundStyle(AudiaTheme.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+
+            ScrollView {
+                VStack(spacing: 4) {
+                    section("Home", icon: "house", selectedIcon: "house.fill", index: 0)
+                    section("Search", icon: "magnifyingglass", selectedIcon: "magnifyingglass", index: 1)
+                    section("Podcasts", icon: "mic", selectedIcon: "mic.fill", index: 2)
+                    section("Library", icon: "rectangle.stack", selectedIcon: "rectangle.stack.fill", index: 3)
+                }
+            }
+            .scrollIndicators(.hidden)
+            .accessibilityIdentifier("ipad-sidebar")
+
+            VStack(spacing: 4) {
+                if hasPlayer {
+                    sidebarButton("Now Playing", icon: "play.rectangle", isSelected: isPlayerPaneVisible, action: onPlayer)
+                        .accessibilityIdentifier("ipad-now-playing-toggle")
+                }
+                sidebarButton("Settings", icon: "gearshape", action: onSettings)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 12)
+        .padding(.bottom, 24)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .background {
+            ZStack {
+                AudiaTheme.surface
+
+                VStack(spacing: 0) {
+                    AudiaTopFadeScrim(height: 175)
+                    Spacer(minLength: 0)
+                    AudiaBottomFadeScrim(height: hasPlayer ? 115 : 72)
+                }
+            }
+            .ignoresSafeArea(edges: [.top, .bottom])
+            .allowsHitTesting(false)
+        }
+    }
+
+    private func section(_ title: LocalizedStringKey, icon: String, selectedIcon: String, index: Int) -> some View {
+        let isSelected = selectedTab == index
+        return sidebarButton(title, icon: isSelected ? selectedIcon : icon, isSelected: isSelected) {
+            selectedTab = index
+        }
+    }
+
+    private func sidebarButton(
+        _ title: LocalizedStringKey,
+        icon: String,
+        isSelected: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 11) {
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(width: 22)
+                    .accessibilityHidden(true)
+
+                Text(title)
+                    .font(.satoshi(.callout, weight: isSelected ? .bold : .medium))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(isSelected ? AudiaTheme.textPrimary : AudiaTheme.textSecondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 12).fill(AudiaTheme.surfaceVariant)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

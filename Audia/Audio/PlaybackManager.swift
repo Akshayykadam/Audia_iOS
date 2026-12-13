@@ -11,15 +11,23 @@ actor PlaybackManager {
 
     private var inflightResolutions: [String: Task<PlaybackResult, Error>] = [:]
 
-    private func resolutionKey(videoId: String, forDownload: Bool) -> String {
-        forDownload ? "\(videoId):download" : videoId
-    }
-
     private init() {}
 
     /// Resolve a video and start playback. Returns the result used, or throws.
     @discardableResult
     func resolveAndPlay(videoId: String) async throws -> PlaybackResult {
+        do {
+            return try await startPlayback(videoId: videoId)
+        } catch {
+            await MainActor.run {
+                guard NowPlaying.shared.videoId == videoId else { return }
+                NowPlaying.shared.isPlaying = false
+            }
+            throw error
+        }
+    }
+
+    private func startPlayback(videoId: String) async throws -> PlaybackResult {
         if let localPath = await DownloadManager.shared.localURL(for: videoId) {
             let song = await MainActor.run { NowPlaying.shared.queueSongs.first { $0.videoId == videoId } }
             let artists = song?.artists ?? []
@@ -87,17 +95,27 @@ actor PlaybackManager {
         return try await task.value
     }
 
-    /// Runs the client fallback chain for playback. Only called once per
-    /// videoId by `resolveAndPlay`, which owns the in-flight dedup entry.
-    private func resolveAndPlayFromNetwork(videoId: String) async throws -> PlaybackResult {
-        let chain = await preferredChain(forDownload: false)
+    func retryPlayback(videoId: String, failedURL: String) async throws {
+        _ = try await resolveAndPlayFromNetwork(videoId: videoId, rejectedURL: failedURL)
+    }
+
+    private func resolveAndPlayFromNetwork(videoId: String, rejectedURL: String? = nil) async throws -> PlaybackResult {
+        var chain = await preferredChain(forDownload: false)
+        if let rejectedURL, let cached = await StreamCache.shared.get(videoId: videoId),
+           cached.streamUrl == rejectedURL {
+            await StreamCache.shared.remove(videoId: videoId)
+            let failedClients = chain.filter { $0.client.clientName == cached.clientName }
+            chain.removeAll { $0.client.clientName == cached.clientName }
+            chain.append(contentsOf: failedClients)
+        }
         let result = try await AudiaStreamResolver.resolveFirstValid(
             videoId: videoId,
             chain: chain,
             audioQuality: SettingsStore.shared.audioQuality,
             downloadQuality: SettingsStore.shared.downloadQuality,
             forDownload: false,
-            useCache: true,
+            useCache: rejectedURL == nil,
+            rejectedURL: rejectedURL,
             using: InnerTubeClient.audiaShared,
             providers: .audiaLive
         )
@@ -105,10 +123,10 @@ actor PlaybackManager {
         return result
     }
 
+    @MainActor
     private func playNetworkResult(_ result: PlaybackResult, videoId: String) async {
-        let isStillCurrent = await MainActor.run { NowPlaying.shared.videoId == videoId }
-        guard isStillCurrent else { return }
-        let queueSong = await queueSong(for: videoId)
+        guard NowPlaying.shared.videoId == videoId else { return }
+        let queueSong = NowPlaying.shared.queueSongs.first { $0.videoId == videoId }
         await PlayerController.shared.play(
             url: result.streamUrl,
             title: result.title,
@@ -138,12 +156,13 @@ actor PlaybackManager {
     /// Publishes video availability for a resolve result. The row type wins
     /// (resolve responses often omit it); unknown rows fall back to an
     /// authoritative lookup inside the shared availability check.
-    private func publishVideoAvailability(result: PlaybackResult, videoId: String, rowType: String?) async {
+    func publishVideoAvailability(result: PlaybackResult, videoId: String, rowType: String?) async {
         let type = result.musicVideoType ?? rowType
         let hasVideo = await VideoAvailability.shared.hasVideo(
             videoId: videoId, rowType: rowType, result: result, using: InnerTubeClient.audiaShared
         )
         await MainActor.run {
+            guard NowPlaying.shared.videoId == videoId else { return }
             NowPlaying.shared.updateVideoAvailability(musicVideoType: type, hasVideo: hasVideo)
         }
     }
@@ -204,20 +223,24 @@ actor PlaybackManager {
     static let sessionId: String = UUID().uuidString
     /// Resolve a video without playing. Useful for previews / testing.
     func resolve(videoId: String, preferredFormat: Format? = nil, forDownload: Bool = false) async throws -> PlaybackResult {
-        if !forDownload, let cached = await StreamCache.shared.get(videoId: videoId) {
+        if forDownload {
+            // Each download has one owner so its resolver can inherit cancellation.
+            return try await resolveFromNetwork(videoId: videoId, preferredFormat: preferredFormat, forDownload: true)
+        }
+
+        if let cached = await StreamCache.shared.get(videoId: videoId) {
             return cached
         }
 
-        let key = resolutionKey(videoId: videoId, forDownload: forDownload)
-        if let existing = inflightResolutions[key] {
+        if let existing = inflightResolutions[videoId] {
             return try await existing.value
         }
 
         let task = Task { [self] in
-            try await resolveFromNetwork(videoId: videoId, preferredFormat: preferredFormat, forDownload: forDownload)
+            try await resolveFromNetwork(videoId: videoId, preferredFormat: preferredFormat, forDownload: false)
         }
-        inflightResolutions[key] = task
-        defer { clearInflight(key: key) }
+        inflightResolutions[videoId] = task
+        defer { clearInflight(key: videoId) }
         return try await task.value
     }
 

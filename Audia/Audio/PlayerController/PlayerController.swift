@@ -59,6 +59,10 @@ final class PlayerController {
     private var videoAttachTask: Task<Bool, Never>?
     private var videoAttachTaskId: String?
     private let audioEngine = NativeAudioEngine()
+    private var gaplessPreparation: Task<Void, Never>?
+    private var gaplessNextID: String?
+    private var gaplessResult: PlaybackResult?
+    private var gaplessLoudnessDb: Double?
     nonisolated(unsafe) private var useNativeAudio = true
     private var mpvStartRequested = false
     private var idleAudioDeactivationTask: Task<Void, Never>?
@@ -166,6 +170,7 @@ final class PlayerController {
             if dur > 0 { NowPlaying.shared.duration = dur }
             self.setNowPlayingMetadata()
             self.applyPendingResumeIfNeeded()
+            self.refreshGaplessNext()
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard self.currentVideoId == loadedId else { return }
@@ -175,6 +180,7 @@ final class PlayerController {
         }
         audioEngine.onEndOfFile = { [weak self] isError in
             guard let self, self.useNativeAudio else { return }
+            self.clearGaplessNext()
             let stoppedVideoId = self.pendingVideoId ?? self.currentVideoId
             self.pendingVideoId = nil
             Log.player.debug("TRANSITION NATIVE_END isError=\(isError) stoppedVideoId=\(stoppedVideoId ?? "nil")")
@@ -185,10 +191,96 @@ final class PlayerController {
                 self.desiredPlaying = false
                 self.currentVideoId = nil
                 self.playState.send(.stopped)
-                NowPlaying.shared.stopped(videoId: stoppedVideoId, isEof: false)
+                NowPlaying.shared.stopped(
+                    videoId: stoppedVideoId,
+                    isEof: false,
+                    failedURL: self.audioEngine.currentURL
+                )
             } else {
                 self.playState.send(.stopped)
                 NowPlaying.shared.stopped(videoId: stoppedVideoId, isEof: true)
+            }
+        }
+        audioEngine.onGaplessTransition = { [weak self] nextID, duration in
+            guard let self, self.useNativeAudio, let previousID = self.currentVideoId else { return }
+            let result = self.gaplessResult
+            let loudnessDb = self.gaplessLoudnessDb
+            self.clearGaplessNext()
+            guard SettingsStore.shared.gaplessPlayback, SyncPlayManager.shared.session == nil,
+                  NowPlaying.shared.advanceGaplessly(from: previousID, to: nextID, isPlaying: self.desiredPlaying) else {
+                self.audioEngine.stop()
+                self.playState.send(.stopped)
+                NowPlaying.shared.stopped(videoId: previousID)
+                return
+            }
+            self.currentVideoId = nextID
+            Log.player.debug("TRANSITION NATIVE_GAPLESS from=\(previousID) to=\(nextID)")
+            self.currentLoudnessDb = loudnessDb
+            NowPlaying.shared.currentTime = self.audioEngine.currentTime
+            if duration > 0 { NowPlaying.shared.duration = duration }
+            self.applyPlaybackSettings()
+            self.setNowPlayingMetadata()
+            self.refreshGaplessNext()
+            let rowType = NowPlaying.shared.queueSongs.first { $0.videoId == nextID }?.musicVideoType
+            Task {
+                await PlaybackStateService.shared.stopTracking()
+                guard self.currentVideoId == nextID else { return }
+                await PlaybackStateService.shared.startTracking(videoId: nextID)
+                if let result {
+                    await PlaybackManager.shared.publishVideoAvailability(
+                        result: result, videoId: nextID, rowType: rowType
+                    )
+                }
+            }
+        }
+    }
+
+    private func clearGaplessNext() {
+        gaplessPreparation?.cancel()
+        gaplessPreparation = nil
+        gaplessNextID = nil
+        gaplessResult = nil
+        gaplessLoudnessDb = nil
+        audioEngine.discardPreparedTrack()
+    }
+
+    func refreshGaplessNext() {
+        let playing = NowPlaying.shared
+        guard SettingsStore.shared.gaplessPlayback, SyncPlayManager.shared.session == nil,
+              useNativeAudio, !playing.isVideoMode, let currentVideoId, currentVideoId == playing.videoId,
+              playing.queueSongs.indices.contains(playing.queueIndex),
+              playing.queueSongs[playing.queueIndex].videoId == currentVideoId,
+              let next = playing.gaplessNextSong, next.videoId != currentVideoId, !next.isPodcastEpisode else {
+            clearGaplessNext()
+            return
+        }
+        guard gaplessNextID != next.videoId else { return }
+        clearGaplessNext()
+        gaplessNextID = next.videoId
+        gaplessPreparation = Task {
+            do {
+                let local = await DownloadManager.shared.localURL(for: next.videoId)
+                let result: PlaybackResult? = if local == nil {
+                    try await PlaybackManager.shared.resolve(videoId: next.videoId)
+                } else {
+                    nil
+                }
+                let loudnessDb: Double?
+                if let resolvedLoudness = result?.loudnessDb {
+                    loudnessDb = resolvedLoudness
+                } else {
+                    loudnessDb = (try? await DatabaseService.shared.fetchOne(FormatEntity.self, key: next.videoId))?.loudnessDb
+                }
+                guard !Task.isCancelled, self.useNativeAudio,
+                      self.currentVideoId == currentVideoId, NowPlaying.shared.videoId == currentVideoId,
+                      let url = local?.absoluteString ?? result?.streamUrl else { return }
+                self.gaplessResult = result
+                self.gaplessLoudnessDb = loudnessDb
+                self.audioEngine.prepareNext(id: next.videoId, url: url)
+            } catch {
+                if !Task.isCancelled {
+                    Log.player.debug("Gapless preparation failed for \(next.videoId): \(error.localizedDescription)")
+                }
             }
         }
     }
@@ -261,6 +353,7 @@ extension PlayerController {
         guard NowPlaying.shared.videoId == videoId else {
             return
         }
+        clearGaplessNext()
 
         let prevVideoId = currentVideoId
         let isNewSong = prevVideoId != nil && videoId != prevVideoId
@@ -305,16 +398,26 @@ extension PlayerController {
                 "TRANSITION play(native) videoId=\(videoId ?? "nil") isNewSong=\(isNewSong) "
                     + "url=\(url.absoluteString.prefix(80))"
             )
-            audioEngine.loadAndPlay(url: url.absoluteString)
-            if isNewSong {
+            guard audioEngine.loadAndPlay(url: url.absoluteString) else {
+                pendingVideoId = nil
+                currentVideoId = nil
+                desiredPlaying = false
+                playState.send(.stopped)
+                NowPlaying.shared.isPlaying = false
                 await PlaybackStateService.shared.stopTracking()
+                return
             }
-            if let videoId { await PlaybackStateService.shared.startTracking(videoId: videoId) }
             playState.send(.playing)
             NowPlaying.shared.isPlaying = true
             NowPlaying.shared.currentTime = 0
             NowPlaying.shared.duration = max(0, duration ?? 0)
             setNowPlayingMetadata()
+            if isNewSong {
+                await PlaybackStateService.shared.stopTracking()
+            }
+            if let videoId, pendingVideoId == videoId || currentVideoId == videoId {
+                await PlaybackStateService.shared.startTracking(videoId: videoId)
+            }
             return
         }
 
@@ -381,6 +484,7 @@ extension PlayerController {
         if !paused {
             PodcastPlayerController.shared.pauseForExternalSession()
             setupRemoteCommands()
+            assertAudioSession()
         }
         let currentlyPaused = playState.value != .playing
         guard currentlyPaused != paused else {
@@ -388,7 +492,10 @@ extension PlayerController {
             return
         }
         if useNativeAudio {
-            audioEngine.setPaused(paused)
+            guard audioEngine.setPaused(paused) else {
+                desiredPlaying = false
+                return
+            }
         } else {
             withMpv { mpv in
                 var flag: Int32 = paused ? 1 : 0
@@ -397,9 +504,7 @@ extension PlayerController {
         }
         playState.send(paused ? .paused : .playing)
         NowPlaying.shared.isPlaying = !paused
-        if !paused {
-            assertAudioSession()
-        } else if UIApplication.shared.applicationState != .active {
+        if paused, UIApplication.shared.applicationState != .active {
             scheduleIdleAudioDeactivation()
         }
         Task { await PlaybackStateService.shared.setPaused(paused) }
@@ -850,6 +955,7 @@ extension PlayerController {
         // No real video (e.g. art-track): stay in the big player, do nothing.
         guard NowPlaying.shared.hasVideo else { return }
         guard let videoId = NowPlaying.shared.videoId else { return }
+        clearGaplessNext()
         if muxedActive {
             NowPlaying.shared.isVideoMode = true
             NowPlaying.shared.isVideoReady = true
@@ -1190,7 +1296,9 @@ extension PlayerController {
                 } catch {
                     // Route-sharing policy changes can fail while RemoteIO is actively running;
                     // still force mode=.default so iOS does not stay in moviePlayback tuning.
-                    if session.mode != .default {
+                    if session.category != .playback {
+                        try session.setCategory(.playback, mode: .default)
+                    } else if session.mode != .default {
                         try session.setMode(.default)
                         Log.player.debug("AudioSession fallback mode=.default asserted (was mode=\(prevMode))")
                     } else {

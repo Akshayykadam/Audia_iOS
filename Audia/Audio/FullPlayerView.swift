@@ -7,6 +7,8 @@ import SwiftUI
 
 struct FullPlayerView: View {
     let onCollapse: () -> Void
+    var panelPresentation: NowPlayingPanelPresentation? = nil
+    private var inSidebar: Bool { panelPresentation != nil }
 
     @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var settings: SettingsStore
@@ -60,6 +62,57 @@ struct FullPlayerView: View {
     }
 
     var body: some View {
+        Group {
+            if let panelPresentation {
+                panelPlayer(presentation: panelPresentation)
+            } else {
+                immersivePlayer
+            }
+        }
+        .onAppear {
+            if CommandLine.arguments.contains("-openQueue") {
+                showQueue = true
+            }
+        }
+        .onChange(of: np.videoId) { _ in
+            np.isVideoMode = false
+            showQueue = false
+        }
+        .onChange(of: settings.audioOnlyMode) { newValue in
+            if newValue {
+                np.isVideoMode = false
+            }
+        }
+        .onChange(of: np.queueSongs.count) { _ in
+            np.preloadNeighborArtwork()
+        }
+        .onChange(of: np.queueIndex) { _ in
+            np.preloadNeighborArtwork()
+        }
+        .onChange(of: showQueue) { newValue in
+            if newValue { np.preloadNeighborArtwork() }
+        }
+        .task { np.preloadNeighborArtwork() }
+        .sheet(isPresented: $showSongMenu) {
+            if let song = currentSongItem {
+                PlayerMenuSheet(song: song, onCollapseRequest: { onCollapse() })
+            }
+        }
+        .confirmationDialog("View Artist", isPresented: $showArtistPicker, titleVisibility: .visible) {
+            ForEach(availableArtists, id: \.self) { artist in
+                Button(artist.name) {
+                    openArtist(artist)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .background(
+            Color.clear
+                .detailRouteSheet(item: $pendingRoute)
+        )
+    }
+
+    private var immersivePlayer: some View {
         GeometryReader { geometry in
             let horizontalPadding: CGFloat = geometry.size.width < 375 ? 24 : 32
             let isCompact = geometry.size.height < 700
@@ -176,55 +229,94 @@ struct FullPlayerView: View {
                 height: geometry.size.height + geometry.safeAreaInsets.top + geometry.safeAreaInsets.bottom
             )
             .clipShape(RoundedRectangle(cornerRadius: dragCornerRadius, style: .continuous))
-            .onAppear {
-                if CommandLine.arguments.contains("-openQueue") {
-                    showQueue = true
-                }
-            }
             .offset(y: -geometry.safeAreaInsets.top + collapseOffset)
             .animation(.easeInOut(duration: 0.24), value: showQueue)
             .animation(.spring(response: 0.42, dampingFraction: 0.88), value: showLyrics)
             .simultaneousGesture(collapseDrag)
-            .onChange(of: np.videoId) { _ in
-                np.isVideoMode = false
-                showQueue = false
-            }
-            .onChange(of: settings.audioOnlyMode) { newValue in
-                if newValue {
-                    np.isVideoMode = false
-                }
-            }
-            .onChange(of: np.queueSongs.count) { _ in
-                np.preloadNeighborArtwork()
-            }
-            .onChange(of: np.queueIndex) { _ in
-                np.preloadNeighborArtwork()
-            }
-            .onChange(of: showQueue) { newValue in
-                if newValue { np.preloadNeighborArtwork() }
-            }
-            .task { np.preloadNeighborArtwork() }
-            .sheet(isPresented: $showSongMenu) {
-                if let song = currentSongItem {
-                    PlayerMenuSheet(song: song, onCollapseRequest: { onCollapse() })
-                }
-            }
-            .confirmationDialog("View Artist", isPresented: $showArtistPicker, titleVisibility: .visible) {
-                ForEach(availableArtists, id: \.self) { artist in
-                    Button(artist.name) {
-                        openArtist(artist)
-                    }
-                }
-                Button("Cancel", role: .cancel) {}
-            }
-            .background(
-                Color.clear
-                    .detailRouteSheet(item: $pendingRoute)
-            )
         }
     }
 
     // MARK: - Subviews
+
+    private func panelPlayer(presentation: NowPlayingPanelPresentation) -> some View {
+        VStack(spacing: 0) {
+            if !settings.audioOnlyMode && np.isVideoMode && np.hasVideo {
+                musicVideoContent
+            } else if showQueue {
+                queueContent(horizontalPadding: 22)
+            } else {
+                NowPlayingPaneHeader(onCollapse: onCollapse, presentation: presentation) {
+                    if !settings.audioOnlyMode, np.hasVideo, !showLyrics {
+                        NowPlayingPaneButton(title: "Music video", icon: "play.rectangle") {
+                            showQueue = true
+                            player.setVideoMode()
+                        }
+                    }
+                    NowPlayingPaneButton(
+                        title: showLyrics ? "Hide lyrics" : "Lyrics",
+                        icon: showLyrics ? "quote.bubble.fill" : "quote.bubble"
+                    ) {
+                        showLyrics.toggle()
+                    }
+                    NowPlayingPaneButton(title: "More options", icon: "ellipsis") {
+                        showSongMenu = true
+                    }
+                }
+
+                if showLyrics {
+                    sidebarTrackDetails
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 12)
+                    LyricsScrollSection()
+                        .frame(maxHeight: .infinity)
+                } else {
+                    NowPlayingPaneArtwork(image: np.thumbnailUIImage, placeholderIcon: "music.note") {
+                        sidebarTrackDetails
+                    }
+                    .simultaneousGesture(artworkSwipe)
+                }
+
+                NowPlayingPaneFooter {
+                    FullPlayerProgressSlider(horizontalPadding: 0, inSidebar: true)
+                    playbackControls(isCompact: false)
+                    FullPlayerVolumeSlider(inSidebar: true)
+                }
+            }
+        }
+        .background {
+            NowPlayingPaneBackground(image: np.thumbnailUIImage, colors: np.dominantColors)
+        }
+        .environment(\.colorScheme, .dark)
+    }
+
+    private var sidebarTrackDetails: some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(np.title)
+                    .font(.satoshi(.title3, weight: .bold))
+                    .foregroundStyle(AudiaTheme.textPrimary)
+                    .lineLimit(showLyrics ? 2 : 3)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Button(action: handleArtistTap) {
+                    Text(np.displayArtist)
+                        .font(.satoshi(.subheadline))
+                        .foregroundStyle(AudiaTheme.textSecondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .buttonStyle(.plain)
+                .disabled(isResolvingArtist || np.displayArtist.isEmpty)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            NowPlayingPaneButton(title: isLiked ? "Unlike" : "Like", icon: isLiked ? "heart.fill" : "heart") {
+                guard let song = currentSongItem else { return }
+                Haptics.success()
+                Task { await likeStore.toggle(song: song) }
+            }
+        }
+    }
 
     private var topBar: some View {
         HStack {
@@ -289,7 +381,7 @@ struct FullPlayerView: View {
                 editingProgress: $editingProgress,
                 isEditingSlider: $isEditingSlider,
                 pendingRoute: $pendingRoute,
-                progressSlider: { FullPlayerProgressSlider(horizontalPadding: horizontalPadding) }
+                progressSlider: { FullPlayerProgressSlider(horizontalPadding: horizontalPadding, inSidebar: inSidebar) }
             )
         }
     }
@@ -442,10 +534,11 @@ private struct LyricsAmbientBackgroundView: View {
                     showLyrics = false
                     showQueue = true
                 }
-            }
+            },
+            inSidebar: inSidebar
         )
         .scaleEffect(isCompact ? 0.94 : 1)
-        .padding(.bottom, isCompact ? 22 : 36)
+        .padding(.bottom, inSidebar ? 0 : (isCompact ? 22 : 36))
     }
 
     // MARK: - Gestures
@@ -661,6 +754,7 @@ private struct LyricsAmbientBackgroundView: View {
 
 private struct FullPlayerProgressSlider: View {
     let horizontalPadding: CGFloat
+    var inSidebar = false
     @ObservedObject private var np = NowPlaying.shared
     private let player = PlayerController.shared
     @State private var editingProgress: Float = 0
@@ -693,13 +787,13 @@ private struct FullPlayerProgressSlider: View {
                     ? TimeInterval(editingProgress) * np.duration
                     : np.currentTime))
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(Color.white.opacity(0.76))
+                    .foregroundStyle(inSidebar ? AudiaTheme.textSecondary : .white.opacity(0.76))
 
                 Spacer()
 
                 Text(DurationFormat.playbackTime(np.duration))
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(Color.white.opacity(0.76))
+                    .foregroundStyle(inSidebar ? AudiaTheme.textSecondary : .white.opacity(0.76))
             }
         }
         .padding(.horizontal, horizontalPadding)
@@ -790,6 +884,7 @@ private struct ArtistTapButtonStyle: ButtonStyle {
 }
 
 struct FullPlayerVolumeSlider: View {
+    var inSidebar = false
     @StateObject private var volumeObserver = SystemVolumeObserver()
     @State private var isDragging = false
 
@@ -801,7 +896,7 @@ struct FullPlayerVolumeSlider: View {
             } label: {
                 Image(systemName: volumeObserver.volume < 0.01 ? "speaker.slash.fill" : "speaker.fill")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.76))
+                    .foregroundStyle(inSidebar ? AudiaTheme.textSecondary : .white.opacity(0.76))
                     .frame(width: 20, height: 24)
                     .contentShape(Rectangle())
             }
@@ -855,7 +950,7 @@ struct FullPlayerVolumeSlider: View {
             } label: {
                 Image(systemName: "speaker.wave.3.fill")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.76))
+                    .foregroundStyle(inSidebar ? AudiaTheme.textSecondary : .white.opacity(0.76))
                     .frame(width: 20, height: 24)
                     .contentShape(Rectangle())
             }

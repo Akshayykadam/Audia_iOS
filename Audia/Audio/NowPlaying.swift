@@ -178,6 +178,7 @@ final class NowPlaying: ObservableObject {
     }
 
     func persistQueueState() {
+        PlayerController.shared.refreshGaplessNext()
         if !queueSongs.isEmpty {
             WidgetBridge.shared.syncRecentSongs(queueSongs)
         }
@@ -233,6 +234,25 @@ final class NowPlaying: ObservableObject {
         let rest = Array(queueSongs[next...])
         guard let prefixLimit else { return rest }
         return Array(rest.prefix(prefixLimit))
+    }
+
+    var gaplessNextSong: SongItem? {
+        guard playbackMode != .repeatOne else { return nil }
+        let nextIndex = queueIndex + 1
+        if queueSongs.indices.contains(nextIndex) {
+            return queueSongs[nextIndex]
+        }
+        return playbackMode == .repeatAll ? queueSongs.first : nil
+    }
+
+    func advanceGaplessly(from previousId: String, to nextId: String, isPlaying: Bool) -> Bool {
+        guard videoId == previousId, let song = gaplessNextSong, song.videoId == nextId else { return false }
+        markFinishedTrack(previousId)
+        isResolvingNext = false
+        queueIndex = queueSongs.indices.contains(queueIndex + 1) ? queueIndex + 1 : 0
+        update(with: song, isPlaying: isPlaying)
+        persistQueueState()
+        return true
     }
 
     /// Cycles the mode button: Off -> Shuffle -> Repeat All -> Repeat One -> Off.
@@ -472,20 +492,17 @@ final class NowPlaying: ObservableObject {
         return artist
     }
 
-    func stopped(videoId: String?, isEof: Bool = true) {
+    func stopped(videoId: String?, isEof: Bool = true, failedURL: String? = nil) {
         guard self.videoId == videoId else { return }
+        guard isEof else {
+            recoverFromPlaybackFailure(videoId: videoId, failedURL: failedURL)
+            return
+        }
         if let skipTime = lastManualSkipTime, Date().timeIntervalSince(skipTime) < 2, isResolvingNext {
             return
         }
-        guard isEof else {
-            recoverFromPlaybackFailure(videoId: videoId)
-            return
-        }
         currentTime = duration
-        if let finishedId = videoId,
-           duration >= 600 || musicVideoType == "MUSIC_VIDEO_TYPE_PODCAST_EPISODE" {
-            Task { await EpisodePlaybackStore.shared.markPlayed(videoId: finishedId) }
-        }
+        markFinishedTrack(videoId)
         if SyncPlayManager.shared.session != nil && !SyncPlayManager.shared.isHost {
             // Guest waits for host's next track instead of advancing/autoplaying locally.
             isPlaying = false
@@ -510,6 +527,13 @@ final class NowPlaying: ObservableObject {
             PlayerController.shared.deactivateAudioSessionIfIdle()
             Task { await PlaybackStateService.shared.stopTracking() }
         }
+    }
+
+    private func markFinishedTrack(_ videoId: String?) {
+        guard let videoId else { return }
+        let isPodcastEpisode = queueSongs.first { $0.videoId == videoId }?.isPodcastEpisode == true
+        guard duration >= 600 || isPodcastEpisode || musicVideoType == "MUSIC_VIDEO_TYPE_PODCAST_EPISODE" else { return }
+        Task { await EpisodePlaybackStore.shared.markPlayed(videoId: videoId, isPodcastEpisode: isPodcastEpisode) }
     }
 
     /// Continues playback with a radio queue built from the last song when the
@@ -546,10 +570,9 @@ final class NowPlaying: ObservableObject {
         }
     }
 
-    /// A stream that died mid-play (not EOF, not a manual skip): drop the
-    /// possibly-expired cached URL and re-resolve once. Repeated failures for
-    /// the same video are only retried after a cooldown to avoid a loop.
-    private func recoverFromPlaybackFailure(videoId: String?) {
+    /// Retry a failed stream once, including failures before playback starts.
+    /// Bound retries per video to avoid looping on an unusable stream.
+    private func recoverFromPlaybackFailure(videoId: String?, failedURL: String?) {
         guard let videoId else {
             isPlaying = false
             return
@@ -557,20 +580,30 @@ final class NowPlaying: ObservableObject {
         PlayerController.shared.handleVideoStreamFailure()
         if let last = lastFailureAt[videoId], Date().timeIntervalSince(last) < 30 {
             isPlaying = false
+            if let failedURL {
+                Task {
+                    if await StreamCache.shared.get(videoId: videoId)?.streamUrl == failedURL {
+                        await StreamCache.shared.remove(videoId: videoId)
+                    }
+                }
+            }
             return
         }
         lastFailureAt[videoId] = Date()
         isPlaying = false
-        Log.nowPlaying.notice("Stream failed mid-play, re-resolving \(videoId)")
+        Log.nowPlaying.notice("Playback stream failed, re-resolving \(videoId)")
         Task {
-            await PlayerConfigStore.shared.notifyStreamRejection()
-            await StreamCache.shared.remove(videoId: videoId)
+            guard self.videoId == videoId else { return }
             do {
-                try await PlaybackManager.shared.resolveAndPlay(videoId: videoId)
-                // Success – allow future retries for this video
-                _ = await MainActor.run { self.lastFailureAt.removeValue(forKey: videoId) }
+                if let failedURL {
+                    try await PlaybackManager.shared.retryPlayback(videoId: videoId, failedURL: failedURL)
+                } else {
+                    await StreamCache.shared.remove(videoId: videoId)
+                    guard self.videoId == videoId else { return }
+                    try await PlaybackManager.shared.resolveAndPlay(videoId: videoId)
+                }
             } catch {
-                Log.nowPlaying.error("Mid-play recovery failed: \(error)")
+                Log.nowPlaying.error("Playback recovery failed: \(error)")
                 if self.videoId == videoId {
                     isPlaying = false
                 }

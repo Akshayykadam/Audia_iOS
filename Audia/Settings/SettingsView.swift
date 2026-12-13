@@ -169,9 +169,25 @@ struct SettingsView: View {
                             .foregroundStyle(AudiaTheme.textSecondary)
                     }
                     SettingsPickerRow("Download Quality", icon: "waveform", selection: $settings.downloadQuality)
+                    Picker(selection: $settings.downloadLimitMB) {
+                        Text("Unlimited").tag(0)
+                        Text("500 MB").tag(500)
+                        Text("1 GB").tag(1_000)
+                        Text("2 GB").tag(2_000)
+                        Text("5 GB").tag(5_000)
+                        Text("10 GB").tag(10_000)
+                    } label: {
+                        SettingsIconLabel(title: "Storage Limit", icon: "internaldrive")
+                    }
+                    if settings.downloadLimitMB > 0, storageBytes >= Int64(settings.downloadLimitMB) * 1_000_000 {
+                        Text("Storage limit reached. Free up space or raise the limit to download more.")
+                            .font(.satoshi(.footnote))
+                            .foregroundStyle(AudiaTheme.textSecondary)
+                    }
                     SettingsToggleRow("Wi-Fi Only", icon: "wifi", isOn: $settings.wifiOnlyDownloads)
                     SettingsToggleRow("Auto-Download on Like", icon: "heart.fill", isOn: $settings.autoDownloadOnLike)
                     SettingsToggleRow("Auto-Download New Episodes", icon: "antenna.radiowaves.left.and.right", isOn: $settings.autoDownloadNewEpisodes)
+                    SettingsToggleRow("Remove Played Episode Downloads", icon: "trash", isOn: $settings.removePlayedEpisodeDownloads)
 
                     Button(action: {
                         showCleanupConfirmation = true
@@ -195,7 +211,7 @@ struct SettingsView: View {
                 } header: {
                     sectionHeader("Downloads")
                 } footer: {
-                    sectionFooter("Auto-download saves liked songs for offline playback. Wi-Fi Only blocks downloads on cellular data.")
+                    sectionFooter("The storage limit applies to new downloads. Played episode cleanup runs when an episode finishes.")
                 }
                 .id("downloads")
 

@@ -11,4 +11,5 @@ extension Notification.Name {
     static let nowPlayingDidChange = Notification.Name("nowPlayingDidChange")
     static let libraryPlaylistsUpdated = Notification.Name("libraryPlaylistsUpdated")
     static let podcastPlaybackUpdated = Notification.Name("podcastPlaybackUpdated")
+    static let downloadStorageLimitReached = Notification.Name("downloadStorageLimitReached")
 }

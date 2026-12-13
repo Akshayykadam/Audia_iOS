@@ -17,7 +17,7 @@ struct LibraryView: View {
     @State private var selectedFilter: LibraryFilter?
     @State private var showCreateDialog = false
     @State private var playlistToDelete: PlaylistEntity?
-    @State private var playlistSongCounts: [String: Int] = [:]
+    @State private var playlistSongIDs: [String: [String]] = [:]
     @ObservedObject private var nowPlaying = NowPlaying.shared
 
     @ObservedObject private var router = AppRouter.shared
@@ -316,7 +316,7 @@ struct LibraryView: View {
                             .font(.satoshi(size: 16, weight: .semibold))
                             .foregroundStyle(AudiaTheme.textPrimary)
                             .lineLimit(1)
-                        Text(playlistSongCounts[playlist.id].map { "\($0) songs" } ?? "Playlist")
+                        Text(playlistSubtitle(playlist) ?? String(localized: "Playlist"))
                             .font(.satoshi(size: 14))
                             .foregroundStyle(AudiaTheme.textSecondary)
                             .lineLimit(1)
@@ -332,6 +332,15 @@ struct LibraryView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
+    }
+
+    private func playlistSubtitle(_ playlist: PlaylistEntity) -> String? {
+        guard let songs = playlistSongIDs[playlist.id], !songs.isEmpty else { return nil }
+        if songs.count >= (playlist.remoteSongCount ?? 0),
+           songs.allSatisfy({ downloadManager.isDownloaded(videoId: $0) }) {
+            return String(localized: "Available offline")
+        }
+        return "\(songs.count) songs"
     }
 
     private func albumRow(album: AlbumEntity) -> some View {
@@ -461,7 +470,7 @@ struct LibraryView: View {
                     itemCell(
                         url: playlist.thumbnailUrl,
                         title: playlist.name,
-                        subtitle: playlistSongCounts[playlist.id].map { "\($0) songs" }
+                        subtitle: playlistSubtitle(playlist)
                     )
                 }
                 .buttonStyle(.plain)
@@ -705,17 +714,17 @@ struct LibraryView: View {
             podcasts = try await podcastsFetch
             likedSongCount = try await countFetch
 
-            let rows: [(String, Int)] = try await DatabaseService.shared.read { db in
+            let rows: [(String, String)] = try await DatabaseService.shared.read { db in
                 try Row.fetchAll(
                     db,
-                    sql: "SELECT playlist_id, COUNT(*) as cnt "
+                    sql: "SELECT playlist_id, song_id "
                         + "FROM playlist_song_map "
                         + "WHERE EXISTS (SELECT 1 FROM song WHERE id = song_id) "
-                        + "GROUP BY playlist_id"
+                        + "AND EXISTS (SELECT 1 FROM playlist WHERE id = playlist_id AND bookmarked_at IS NOT NULL)"
                 )
-                .map { ($0["playlist_id"] as String, $0["cnt"] as Int) }
+                .map { ($0["playlist_id"] as String, $0["song_id"] as String) }
             }
-            playlistSongCounts = Dictionary(uniqueKeysWithValues: rows)
+            playlistSongIDs = Dictionary(grouping: rows, by: { $0.0 }).mapValues { $0.map { $0.1 } }
 
             isLoading = false
         } catch {

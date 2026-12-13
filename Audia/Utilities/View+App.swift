@@ -292,16 +292,28 @@ struct AudiaGlassCircleModifier: ViewModifier {
 
 /// Dynamic bottom clearance for scrollable views (ScrollView / LazyVStack), ensuring content
 /// can always be scrolled comfortably past the floating MiniPlayer and TabBar.
+private struct AppBottomClearanceOverrideKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
+extension EnvironmentValues {
+    var appBottomClearanceOverride: CGFloat? {
+        get { self[AppBottomClearanceOverrideKey.self] }
+        set { self[AppBottomClearanceOverrideKey.self] = newValue }
+    }
+}
+
 struct AppBottomClearanceModifier: ViewModifier {
     var isRootTab: Bool = false
+    @Environment(\.appBottomClearanceOverride) private var clearanceOverride
     @ObservedObject private var router = AppRouter.shared
 
     func body(content: Content) -> some View {
         let isRoot = isRootTab && router.isAtRootTab
         let hasMiniPlayer = NowPlaying.shared.isBarPresented
-        let clearance: CGFloat = isRoot
+        let clearance = clearanceOverride ?? (isRoot
             ? (hasMiniPlayer ? 190 : 110)
-            : (hasMiniPlayer ? 140 : 44)
+            : (hasMiniPlayer ? 140 : 44))
 
         content
             .padding(.bottom, clearance)
@@ -312,14 +324,15 @@ struct AppBottomClearanceModifier: ViewModifier {
 /// Dynamic bottom clearance for `List` containers, inserting an invisible bottom safe area inset.
 struct AppListBottomClearanceModifier: ViewModifier {
     var isRootTab: Bool = false
+    @Environment(\.appBottomClearanceOverride) private var clearanceOverride
     @ObservedObject private var router = AppRouter.shared
 
     func body(content: Content) -> some View {
         let isRoot = isRootTab && router.isAtRootTab
         let hasMiniPlayer = NowPlaying.shared.isBarPresented
-        let clearance: CGFloat = isRoot
+        let clearance = clearanceOverride ?? (isRoot
             ? (hasMiniPlayer ? 190 : 110)
-            : (hasMiniPlayer ? 140 : 44)
+            : (hasMiniPlayer ? 140 : 44))
 
         content
             .safeAreaInset(edge: .bottom, spacing: 0) {

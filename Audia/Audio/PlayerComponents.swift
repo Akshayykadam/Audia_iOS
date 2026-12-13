@@ -6,6 +6,158 @@
 import SwiftUI
 import AVKit
 
+enum NowPlayingPanelPresentation {
+    case sidebar
+    case card
+}
+
+struct NowPlayingPaneBackground: View {
+    let image: UIImage?
+    let colors: [Color]
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                Color(white: 0.06)
+
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .blur(radius: 64, opaque: true)
+                        .saturation(1.3)
+                        .opacity(0.55)
+                }
+
+                LinearGradient(
+                    colors: [
+                        (colors.first ?? .black).opacity(0.45),
+                        (colors.dropFirst().first ?? colors.first ?? .black).opacity(0.32),
+                        .black.opacity(0.76)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+
+                LinearGradient(
+                    colors: [.black.opacity(0.12), .black.opacity(0.18), .black.opacity(0.66)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+            .clipped()
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+struct NowPlayingPaneHeader<Actions: View>: View {
+    let onCollapse: () -> Void
+    let presentation: NowPlayingPanelPresentation
+    @ViewBuilder var actions: () -> Actions
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Text("Now Playing")
+                .font(.satoshi(.headline, weight: .bold))
+                .foregroundStyle(AudiaTheme.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.leading, 8)
+
+            Spacer(minLength: 4)
+            actions()
+
+            NowPlayingPaneButton(
+                title: "Hide Now Playing",
+                icon: presentation == .card ? "xmark" : "sidebar.right",
+                action: onCollapse
+            )
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+    }
+}
+
+struct NowPlayingPaneButton: View {
+    let title: LocalizedStringKey
+    let icon: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(AudiaTheme.textSecondary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(BouncyScaleButtonStyle(scale: 0.90))
+        .accessibilityLabel(title)
+    }
+}
+
+struct NowPlayingPaneArtwork<Details: View>: View {
+    let image: UIImage?
+    let placeholderIcon: String
+    @ViewBuilder var details: () -> Details
+
+    var body: some View {
+        GeometryReader { geometry in
+            let maxSide: CGFloat = geometry.size.width >= 440 ? 320 : 260
+            let side = max(1, min(maxSide, geometry.size.width - 64, max(136, geometry.size.height * 0.60)))
+            let size = image?.size ?? CGSize(width: 1, height: 1)
+            let scale = side / max(1, size.width, size.height)
+
+            ScrollView {
+                VStack(spacing: 22) {
+                    ZStack {
+                        AudiaTheme.surfaceVariant
+                        if let image {
+                            Image(uiImage: image)
+                                .resizable()
+                                .scaledToFit()
+                        } else {
+                            Image(systemName: placeholderIcon)
+                                .font(.system(size: 48, weight: .light))
+                                .foregroundStyle(AudiaTheme.textMuted)
+                        }
+                    }
+                    .frame(width: max(1, size.width * scale), height: max(1, size.height * scale))
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 16)
+                            .strokeBorder(AudiaTheme.textPrimary.opacity(0.08))
+                    }
+                    .shadow(color: .black.opacity(0.28), radius: 20, y: 10)
+                    .accessibilityHidden(true)
+
+                    details()
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 22)
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+            }
+            .scrollIndicators(.hidden)
+        }
+    }
+}
+
+struct NowPlayingPaneFooter<Controls: View>: View {
+    @ViewBuilder var controls: () -> Controls
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Divider()
+            VStack(spacing: 12, content: controls)
+                .frame(maxWidth: 420)
+                .padding(.horizontal, 22)
+                .padding(.bottom, 20)
+        }
+    }
+}
+
 // MARK: - ProgressBar
 struct ProgressBar: View {
     @Binding var progress: Float
@@ -71,6 +223,7 @@ struct ProgressBar: View {
 struct PlayerPlayPauseButton: View {
     let isPlaying: Bool
     let action: () -> Void
+    var inSidebar = false
 
     var body: some View {
         Button(action: {
@@ -78,14 +231,17 @@ struct PlayerPlayPauseButton: View {
             action()
         }) {
             Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                .font(.system(size: 38, weight: .bold))
-                .foregroundStyle(AudiaTheme.textPrimary)
+                .font(.system(size: inSidebar ? 23 : 38, weight: .bold))
+                .foregroundStyle(inSidebar ? AudiaTheme.background : AudiaTheme.textPrimary)
                 .audiaSymbolReplaceTransition()
-                .frame(width: 64, height: 64)
+                .frame(width: inSidebar ? 54 : 64, height: inSidebar ? 54 : 64)
+                .background {
+                    if inSidebar { Circle().fill(AudiaTheme.textPrimary) }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(BouncyScaleButtonStyle(scale: 0.88))
-        .frame(width: 56, height: 48)
+        .frame(width: 56, height: inSidebar ? 54 : 48)
         .accessibilityLabel(isPlaying ? "Pause" : "Play")
     }
 }
@@ -101,6 +257,7 @@ struct PlaybackControlsRow: View {
     let onNext: () -> Void
     var onCyclePlaybackMode: (() -> Void)? = nil
     var onQueue: (() -> Void)? = nil
+    var inSidebar = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -134,7 +291,7 @@ struct PlaybackControlsRow: View {
             .frame(maxWidth: .infinity)
             .accessibilityLabel("Previous")
 
-            PlayerPlayPauseButton(isPlaying: isPlaying, action: onPlayPause)
+            PlayerPlayPauseButton(isPlaying: isPlaying, action: onPlayPause, inSidebar: inSidebar)
                 .frame(maxWidth: .infinity)
 
             Button(action: {
@@ -166,7 +323,7 @@ struct PlaybackControlsRow: View {
             .frame(maxWidth: .infinity)
             .accessibilityLabel("Queue")
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, inSidebar ? 0 : 16)
     }
 }
 
