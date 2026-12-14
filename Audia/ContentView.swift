@@ -12,6 +12,9 @@ struct ContentView: View {
     @ObservedObject private var nowPlaying = NowPlaying.shared
     @ObservedObject private var podcastPlayer = PodcastPlayerController.shared
     @ObservedObject private var syncPlay = SyncPlayManager.shared
+    #if targetEnvironment(macCatalyst)
+    @ObservedObject private var macUpdater = MacAppUpdater.shared
+    #endif
     @State private var selectedTab = 0
     @State private var visitedTabs: Set<Int> = [0]
     @State private var isExpanded = false
@@ -91,26 +94,20 @@ struct ContentView: View {
                         Divider()
                     }
                 } else if PlatformCapabilities.usesDesktopLayout && supportsSidebar {
-                    VStack {
-                        Button {
+                    AudiaCompactSidebar(
+                        selectedTab: $selectedTab,
+                        isSettingsVisible: router.isSettingsActive,
+                        onExpand: {
                             withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
                                 isSidebarHidden = false
                                 if autoHideSidebar { isSidebarHovered = true }
                             }
-                        } label: {
-                            Image(systemName: "sidebar.left")
-                                .font(.satoshi(size: 13, weight: .semibold))
-                                .foregroundStyle(AudiaTheme.textPrimary)
-                                .frame(width: 34, height: 34)
-                                .contentShape(Circle())
-                                .audiaGlassCircle()
+                        },
+                        onSettings: {
+                            if !router.isSettingsActive { router.open(.settings) }
                         }
-                        .buttonStyle(BouncyScaleButtonStyle(scale: 0.9))
-                        .help("Show Sidebar")
-                        .padding(.top, 14)
-                        .padding(.leading, 12)
-                        Spacer()
-                    }
+                    )
+                    .frame(width: 72)
                     .contentShape(Rectangle())
                     .onHover { hovering in
                         if autoHideSidebar && !isSidebarHidden && hovering {
@@ -119,7 +116,7 @@ struct ContentView: View {
                             }
                         }
                     }
-                    .transition(.opacity)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
                 }
 
                 tabContent
@@ -230,10 +227,20 @@ struct ContentView: View {
             }
         }
         .toggleStyle(.amoled)
+        #if targetEnvironment(macCatalyst)
+        .sheet(isPresented: $macUpdater.isPromptPresented) {
+            MacUpdateSheet()
+        }
+        #endif
         .onChange(of: nowPlaying.videoId) { _ in playerPanePodcastOverride = nil }
         .onChange(of: podcastPlayer.isActiveAudioSession) { _ in playerPanePodcastOverride = nil }
         .environmentObject(scrollState)
-        .onAppear { AppRouter.shared.selectedTabIndex = selectedTab }
+        .onAppear {
+            AppRouter.shared.selectedTabIndex = selectedTab
+            #if targetEnvironment(macCatalyst)
+            MacAppUpdater.shared.checkOnLaunchIfNeeded()
+            #endif
+        }
         .onChange(of: selectedTab) { newValue in
             visitedTabs.insert(newValue)
             Haptics.selection()
@@ -439,6 +446,131 @@ struct ContentView: View {
                 Haptics.light()
                 router.popActiveRoute()
             }
+    }
+}
+
+/// Icon-only Liquid Glass rail shown on Mac when the full sidebar is hidden.
+private struct AudiaCompactSidebar: View {
+    @Binding var selectedTab: Int
+    let isSettingsVisible: Bool
+    let onExpand: () -> Void
+    let onSettings: () -> Void
+    @Namespace private var railNamespace
+    @State private var hoveredId: String?
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Button(action: onExpand) {
+                Image(systemName: "sidebar.left")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(AudiaTheme.textSecondary)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(DesktopControlStyle())
+            .help("Show Sidebar")
+            .padding(.top, 10)
+
+            Divider()
+                .opacity(0.35)
+                .padding(.horizontal, 10)
+
+            VStack(spacing: 6) {
+                railTab(id: "tab-0", icon: "house", selectedIcon: "house.fill", title: "Home", index: 0)
+                railTab(id: "tab-1", icon: "magnifyingglass", selectedIcon: "magnifyingglass", title: "Search", index: 1)
+                railTab(id: "tab-2", icon: "mic", selectedIcon: "mic.fill", title: "Podcasts", index: 2)
+                railTab(id: "tab-3", icon: "rectangle.stack", selectedIcon: "rectangle.stack.fill", title: "Library", index: 3)
+            }
+
+            Spacer(minLength: 0)
+
+            VStack(spacing: 6) {
+                let syncActive = SyncPlayManager.shared.session != nil
+                railButton(
+                    id: "listen-together",
+                    icon: "person.2.wave.2.fill",
+                    title: "Listen Together",
+                    isSelected: false,
+                    iconColor: syncActive ? .green : nil
+                ) {
+                    Haptics.light()
+                    SyncPlayManager.shared.isModalPresented = true
+                }
+
+                railButton(
+                    id: "settings",
+                    icon: "gearshape",
+                    title: "Settings",
+                    isSelected: isSettingsVisible,
+                    matchedId: "compact-rail-pill"
+                ) {
+                    onSettings()
+                }
+            }
+        }
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .modifier(DesktopGlassPanelModifier(enabled: true, cornerRadius: 22))
+        .shadow(color: .black.opacity(0.16), radius: 18, y: 6)
+        .padding(.vertical, 12)
+        .padding(.leading, 12)
+        .animation(.spring(response: 0.30, dampingFraction: 0.82), value: selectedTab)
+        .animation(.spring(response: 0.30, dampingFraction: 0.82), value: isSettingsVisible)
+    }
+
+    private func railTab(id: String, icon: String, selectedIcon: String, title: LocalizedStringKey, index: Int) -> some View {
+        let isSelected = selectedTab == index && !isSettingsVisible
+        return railButton(
+            id: id,
+            icon: isSelected ? selectedIcon : icon,
+            title: title,
+            isSelected: isSelected,
+            matchedId: "compact-rail-pill"
+        ) {
+            if selectedTab == index {
+                while AppRouter.shared.activePathDepth > 0 { AppRouter.shared.popActiveRoute() }
+            }
+            selectedTab = index
+        }
+    }
+
+    private func railButton(
+        id: String,
+        icon: String,
+        title: LocalizedStringKey,
+        isSelected: Bool,
+        matchedId: String? = nil,
+        iconColor: Color? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        let isHovered = hoveredId == id
+        return Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(iconColor ?? (isSelected ? AudiaTheme.textPrimary : (isHovered ? AudiaTheme.textPrimary.opacity(0.88) : AudiaTheme.textSecondary)))
+                .frame(width: 38, height: 38)
+                .background {
+                    if isSelected {
+                        let pill = Circle().fill(AudiaTheme.surfaceVariant)
+                        if let matchedId {
+                            pill.matchedGeometryEffect(id: matchedId, in: railNamespace)
+                        } else {
+                            pill
+                        }
+                    } else if isHovered {
+                        Circle().fill(Color.primary.opacity(0.06))
+                    }
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(BouncyScaleButtonStyle(scale: 0.92))
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.14)) {
+                hoveredId = hovering ? id : (hoveredId == id ? nil : hoveredId)
+            }
+        }
+        .help(title)
     }
 }
 

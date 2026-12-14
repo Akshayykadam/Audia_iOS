@@ -341,26 +341,42 @@ struct FullPlayerView: View {
     }
 
     private var desktopQueuePreview: some View {
-        let upcoming = Array(np.queueSongs.dropFirst(max(0, np.queueIndex + 1)).prefix(4))
-        return VStack(alignment: .leading, spacing: 10) {
+        let startIndex = max(0, np.queueIndex + 1)
+        let upcoming = Array(np.queueSongs.dropFirst(startIndex).prefix(4))
+        return VStack(alignment: .leading, spacing: 6) {
             Divider().padding(.bottom, 4)
             HStack {
                 Text("Up Next").font(.satoshi(size: 12, weight: .bold))
                 Spacer()
                 Button("Queue") { showQueue = true }
-                    .font(.satoshi(size: 11)).buttonStyle(.plain).foregroundStyle(.secondary)
+                    .font(.satoshi(size: 11)).buttonStyle(DesktopControlStyle()).foregroundStyle(.secondary)
             }
-            ForEach(Array(upcoming.enumerated()), id: \.offset) { _, song in
-                HStack(spacing: 9) {
-                    AsyncImageView(url: song.thumbnailUrl)
-                        .frame(width: 30, height: 30).clipShape(RoundedRectangle(cornerRadius: 4))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(song.title).font(.satoshi(size: 12, weight: .medium)).lineLimit(1)
-                        Text(song.artists.map(\.name).joined(separator: ", "))
-                            .font(.satoshi(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            .padding(.bottom, 2)
+            ForEach(Array(upcoming.enumerated()), id: \.offset) { offset, song in
+                Button {
+                    let targetIndex = startIndex + offset
+                    guard np.queueSongs.indices.contains(targetIndex) else { return }
+                    Haptics.playTrack()
+                    np.lastManualSkipTime = Date()
+                    np.queueIndex = targetIndex
+                    np.playCurrentSong(logContext: "desktopQueuePreview", manageResolvingFlag: false)
+                } label: {
+                    HStack(spacing: 9) {
+                        AsyncImageView(url: song.thumbnailUrl)
+                            .frame(width: 32, height: 32)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(song.title).font(.satoshi(size: 12, weight: .medium)).lineLimit(1)
+                            Text(song.artists.map(\.name).joined(separator: ", "))
+                                .font(.satoshi(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(SongRowButtonStyle())
             }
             if upcoming.isEmpty {
                 Text("Add songs to your queue from any track menu.")

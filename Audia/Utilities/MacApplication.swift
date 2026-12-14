@@ -7,7 +7,8 @@ extension AppDelegate {
         super.buildMenu(with: builder)
         guard builder.system == .main else { return }
         let preferences = UIKeyCommand(title: "Settings…", action: #selector(openMacSettings), input: ",", modifierFlags: .command)
-        builder.insertChild(UIMenu(title: "", options: .displayInline, children: [preferences]), atEndOfMenu: .application)
+        let checkUpdates = UICommand(title: "Check for Updates…", action: #selector(checkForMacUpdates))
+        builder.insertChild(UIMenu(title: "", options: .displayInline, children: [preferences, checkUpdates]), atEndOfMenu: .application)
         let playback = UIMenu(title: "Playback", children: [
             UIKeyCommand(title: "Play / Pause", action: #selector(toggleMacPlayback), input: "p", modifierFlags: [.command, .shift]),
             UIKeyCommand(title: "Next", action: #selector(nextMacTrack), input: UIKeyCommand.inputRightArrow, modifierFlags: .command),
@@ -22,6 +23,11 @@ extension AppDelegate {
     }
 
     @objc private func openMacSettings() { AppRouter.shared.open(.settings) }
+    @objc private func checkForMacUpdates() {
+        Task { @MainActor in
+            await MacAppUpdater.shared.checkForUpdates(userInitiated: true)
+        }
+    }
     @objc private func openMacSearch() { AppRouter.shared.selectedTabIndex = 1 }
     @objc private func showMacPlayer() { AppRouter.shared.expandPlayer() }
     @objc private func toggleMacPlayback() {

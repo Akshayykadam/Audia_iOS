@@ -10,6 +10,9 @@ struct SettingsView: View {
     @EnvironmentObject private var settings: SettingsStore
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var downloadManager = DownloadManager.shared
+    #if targetEnvironment(macCatalyst)
+    @ObservedObject private var macUpdater = MacAppUpdater.shared
+    #endif
     @State private var storageBytes: Int64 = 0
     @State private var trackCount = 0
     @State private var showCleanupConfirmation = false
@@ -266,6 +269,41 @@ struct SettingsView: View {
                             .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 15, weight: .medium))
                             .foregroundStyle(AudiaTheme.textSecondary)
                     }
+
+                    #if targetEnvironment(macCatalyst)
+                    Button {
+                        Task { await macUpdater.checkForUpdates(userInitiated: true) }
+                    } label: {
+                        HStack {
+                            SettingsIconLabel(title: "Check for Updates", icon: "arrow.down.circle.fill")
+                            Spacer()
+                            switch macUpdater.state {
+                            case .checking:
+                                ProgressView().controlSize(.small)
+                            case .available(let v, _, _, _):
+                                Text("v\(v) available")
+                                    .font(.satoshi(size: 12, weight: .semibold))
+                                    .foregroundStyle(AudiaTheme.primary)
+                            case .downloading(_, let progress):
+                                Text("\(Int(progress * 100))%")
+                                    .font(.satoshi(size: 12, weight: .semibold))
+                                    .foregroundStyle(AudiaTheme.primary)
+                            case .readyToInstall:
+                                Text("Restart to Update")
+                                    .font(.satoshi(size: 12, weight: .semibold))
+                                    .foregroundStyle(AudiaTheme.primary)
+                            default:
+                                EmptyView()
+                            }
+                        }
+                    }
+
+                    SettingsToggleRow(
+                        "Automatically Check for Updates",
+                        icon: "arrow.triangle.2.circlepath",
+                        isOn: $macUpdater.autoCheckEnabled
+                    )
+                    #endif
                 } header: {
                     sectionHeader("About")
                 }

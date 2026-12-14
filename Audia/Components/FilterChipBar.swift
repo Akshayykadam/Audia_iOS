@@ -19,7 +19,7 @@ struct FilterChipBar<Item, ID: Hashable>: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             chipRow
-                .padding(.horizontal, 16)
+                .padding(.horizontal, DesignTokens.screenHPadding)
                 .padding(.vertical, 8)
         }
         .audiaScrollClipDisabled()

@@ -39,6 +39,8 @@ struct HomeScreenView: View {
                         useTranslucentScrim: true,
                         onAccount: { router.homePath.append(DetailRoute.settings) }
                     )
+                } else {
+                    AudiaTopFadeScrim(height: 56)
                 }
             }
             .animation(.easeOut(duration: 0.28), value: viewModel.isLoading)
@@ -87,7 +89,9 @@ struct HomeScreenView: View {
     private var homescreenContent: some View {
         ScrollView {
             LazyVStack(spacing: 22) {
-                Color.clear.frame(height: PlatformCapabilities.usesDesktopLayout ? 14 : 54)
+                if !PlatformCapabilities.usesDesktopLayout {
+                    Color.clear.frame(height: 54)
+                }
 
                 if !filterChips.isEmpty {
                     ChipsRowView(
@@ -122,6 +126,7 @@ struct HomeScreenView: View {
                 }
                 .frame(height: 1)
             }
+            .padding(.top, PlatformCapabilities.usesDesktopLayout ? 10 : 0)
             .appBottomClearance(isRootTab: true)
         }
         .scrollIndicators(.automatic)
