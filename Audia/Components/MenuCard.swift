@@ -10,6 +10,7 @@ import SwiftUI
 /// Content needing `navigationDestination` should wrap itself in a `Group`
 /// carrying that modifier (it must live inside the NavigationStack).
 struct SheetChrome<Content: View>: View {
+    @Environment(\.dismiss) private var dismiss
     var detents: Set<PresentationDetent> = [.medium, .large]
     let content: Content
 
@@ -19,22 +20,93 @@ struct SheetChrome<Content: View>: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
+        if PlatformCapabilities.usesDesktopLayout {
+            VStack(spacing: 0) {
+                HStack {
+                    Spacer()
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(AudiaTheme.textSecondary)
+                            .frame(width: 26, height: 26)
+                            .contentShape(Circle())
+                            .audiaGlassCircle(isInteractive: true)
+                    }
+                    .buttonStyle(BouncyScaleButtonStyle(scale: 0.90))
+                    .accessibilityLabel("Close")
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, 4)
+
+                VStack(spacing: 12) {
                     content
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 16)
-                .padding(.bottom, 8)
+                .padding(.bottom, 18)
             }
-            .scrollContentBackground(.hidden)
-            .background(Color.clear)
-            .navigationBarTitleDisplayMode(.inline)
+            .frame(width: 320)
+            .audiaGlassCard(cornerRadius: 20, isInteractive: false)
+        } else {
+            NavigationStack {
+                ScrollView {
+                    VStack(spacing: 16) {
+                        content
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 16)
+                    .padding(.bottom, 8)
+                }
+                .scrollContentBackground(.hidden)
+                .background(Color.clear)
+                .navigationBarTitleDisplayMode(.inline)
+            }
+            .presentationDetents(detents)
+            .presentationDragIndicator(.hidden)
+            .audiaSheetBackground()
         }
-        .presentationDetents(detents)
-        .presentationDragIndicator(.hidden)
-        .audiaSheetBackground()
+    }
+}
+
+private struct DesktopFittedGlassSheetModifier: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+                .presentationBackground(.clear)
+                .presentationSizing(.fitted)
+        } else if #available(iOS 16.4, *) {
+            content
+                .presentationBackground(.clear)
+        } else {
+            content
+        }
+    }
+}
+
+private struct DesktopSheetSizeBridge: UIViewControllerRepresentable {
+    let size: CGSize
+
+    func makeUIViewController(context: Context) -> UIViewController {
+        let vc = UIViewController()
+        vc.view.backgroundColor = .clear
+        vc.view.isUserInteractionEnabled = false
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {
+        guard size.width > 0, size.height > 0 else { return }
+        DispatchQueue.main.async {
+            var root: UIViewController = uiViewController
+            while let parent = root.parent {
+                root = parent
+            }
+            if root.preferredContentSize != size {
+                root.preferredContentSize = size
+            }
+        }
     }
 }
 
@@ -71,7 +143,7 @@ struct MenuRow: View {
 
 /// The label half of `MenuRow`, for rows embedded in a `NavigationLink`.
 struct MenuRowLabel: View {
-    @EnvironmentObject private var settings: SettingsStore
+    @ObservedObject private var settings = SettingsStore.shared
 
     let icon: String
     let title: String

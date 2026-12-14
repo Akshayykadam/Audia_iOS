@@ -129,8 +129,9 @@ struct DesktopCollectionHeader<Artwork: View>: View {
                     .mask(
                         LinearGradient(
                             stops: [
-                                .init(color: .white, location: 0.0),
-                                .init(color: .white.opacity(0.6), location: 0.55),
+                                .init(color: .clear, location: 0.0),
+                                .init(color: .white, location: 0.14),
+                                .init(color: .white.opacity(0.65), location: 0.58),
                                 .init(color: .clear, location: 1.0)
                             ],
                             startPoint: .top,

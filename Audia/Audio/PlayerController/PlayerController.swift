@@ -504,8 +504,11 @@ extension PlayerController {
         }
         playState.send(paused ? .paused : .playing)
         NowPlaying.shared.isPlaying = !paused
-        if paused, UIApplication.shared.applicationState != .active {
-            scheduleIdleAudioDeactivation()
+        if paused {
+            NowPlaying.shared.persistCurrentPosition()
+            if UIApplication.shared.applicationState != .active {
+                scheduleIdleAudioDeactivation()
+            }
         }
         Task { await PlaybackStateService.shared.setPaused(paused) }
         updateNowPlayingProgress()
@@ -537,10 +540,14 @@ extension PlayerController {
             return
         }
         if currentVideoId == nil, let vid = NowPlaying.shared.videoId, !vid.isEmpty {
+            let resumeTarget = pendingResumeAt > 0 ? pendingResumeAt : NowPlaying.shared.currentTime
             NowPlaying.shared.isPlaying = true
             Task {
                 do {
                     try await PlaybackManager.shared.resolveAndPlay(videoId: vid)
+                    if resumeTarget > 1 {
+                        self.seek(to: resumeTarget)
+                    }
                 } catch {
                     Log.player.error("Failed to resume restored track \(vid): \(error)")
                     NowPlaying.shared.isPlaying = false

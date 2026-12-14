@@ -18,7 +18,7 @@ struct ContentView: View {
     @State private var selectedTab = 0
     @State private var visitedTabs: Set<Int> = [0]
     @State private var isExpanded = false
-    @State private var isPlayerPaneVisible = true
+    @AppStorage("macPlayerPaneVisible") private var isPlayerPaneVisible = true
     @State private var isSidebarHidden = false
     @AppStorage("macSidebarAutoHide") private var autoHideSidebar = false
     @State private var isSidebarHovered = false
@@ -52,7 +52,7 @@ struct ContentView: View {
             }()
             let supportsPlayerPane = supportsSidebar && (PlatformCapabilities.usesDesktopLayout || proxy.size.width >= 1_060)
             let hasPlayer = shouldShowPodcastMiniPlayer || nowPlaying.isBarPresented
-            let showsPlayerPane = supportsPlayerPane && (PlatformCapabilities.usesDesktopLayout || isPlayerPaneVisible) && hasPlayer
+            let showsPlayerPane = supportsPlayerPane && isPlayerPaneVisible && hasPlayer
             let showsPlayerOverlay = !supportsPlayerPane && (isExpanded || podcastPlayer.isFullPlayerPresented)
 
             HStack(spacing: 0) {
@@ -223,8 +223,30 @@ struct ContentView: View {
             }
             .onReceive(router.$playerExpandToken.dropFirst()) { _ in
                 guard nowPlaying.isBarPresented else { return }
-                openPlayer(podcast: false, inPane: supportsPlayerPane)
+                if PlatformCapabilities.usesDesktopLayout && supportsPlayerPane {
+                    withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                        isPlayerPaneVisible.toggle()
+                    }
+                } else {
+                    openPlayer(podcast: false, inPane: supportsPlayerPane)
+                }
             }
+            #if targetEnvironment(macCatalyst)
+            .onReceive(NotificationCenter.default.publisher(for: .macToggleLyrics)) { _ in
+                if supportsPlayerPane && !isPlayerPaneVisible {
+                    withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                        isPlayerPaneVisible = true
+                    }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .macToggleQueue)) { _ in
+                if supportsPlayerPane && !isPlayerPaneVisible {
+                    withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                        isPlayerPaneVisible = true
+                    }
+                }
+            }
+            #endif
         }
         .toggleStyle(.amoled)
         #if targetEnvironment(macCatalyst)

@@ -10,12 +10,19 @@
       "value": {
         "solid": "extended-srgb:0.08,0.08,0.09,1.0"
       }
+    },
+    {
+      "appearance": "tinted",
+      "value": {
+        "solid": "extended-srgb:0.08,0.08,0.09,1.0"
+      }
     }
   ],
   "groups": [
     {
       "layers": [
         {
+          "glass": true,
           "fill-specializations": [
             {
               "value": {

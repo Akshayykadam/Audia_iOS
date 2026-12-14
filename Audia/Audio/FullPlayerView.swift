@@ -93,9 +93,20 @@ struct FullPlayerView: View {
             if newValue { np.preloadNeighborArtwork() }
         }
         .task { np.preloadNeighborArtwork() }
+        .modifier(MacPlayerShortcutsModifier(
+            isPanel: panelPresentation != nil,
+            showLyrics: $showLyrics,
+            showQueue: $showQueue,
+            onToggleShuffle: { np.isShuffleOn.toggle() },
+            onCycleRepeat: { np.cyclePlaybackMode() }
+        ))
         .sheet(isPresented: $showSongMenu) {
             if let song = currentSongItem {
-                PlayerMenuSheet(song: song, onCollapseRequest: { onCollapse() })
+                PlayerMenuSheet(song: song, onCollapseRequest: {
+                    if !PlatformCapabilities.usesDesktopLayout || panelPresentation == .card {
+                        onCollapse()
+                    }
+                })
             }
         }
         .confirmationDialog("View Artist", isPresented: $showArtistPicker, titleVisibility: .visible) {
@@ -318,7 +329,9 @@ struct FullPlayerView: View {
                         }
                         .frame(width: side, height: side)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
-                        .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
+                        .shadow(color: .black.opacity(np.isPlaying ? 0.24 : 0.10), radius: np.isPlaying ? 16 : 8, y: np.isPlaying ? 8 : 4)
+                        .scaleEffect(np.isPlaying ? 1.0 : 0.92)
+                        .animation(.spring(response: 0.45, dampingFraction: 0.78), value: np.isPlaying)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 8)
                         .accessibilityHidden(true)
@@ -972,7 +985,9 @@ extension FullPlayerView {
     }
 
     private func navigateToArtist(browseId: String) {
-        onCollapse()
+        if !PlatformCapabilities.usesDesktopLayout || panelPresentation == .card {
+            onCollapse()
+        }
         AppRouter.shared.open(.artist(browseId: browseId))
     }
 }
@@ -993,16 +1008,16 @@ struct FullPlayerVolumeSlider: View {
         HStack(spacing: 12) {
             Button {
                 Haptics.light()
-                volumeObserver.toggleMute()
+                volumeObserver.setVolume(max(0, volumeObserver.volume - 0.1))
             } label: {
-                Image(systemName: volumeObserver.volume < 0.01 ? "speaker.slash.fill" : "speaker.fill")
+                Image(systemName: volumeObserver.volume < 0.01 ? "speaker.slash.fill" : "speaker.wave.1.fill")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(inSidebar ? AudiaTheme.textSecondary : .white.opacity(0.76))
                     .frame(width: 20, height: 24)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Mute")
+            .accessibilityLabel("Decrease volume")
 
             GeometryReader { geo in
                 let width = max(1, geo.size.width)
@@ -1058,5 +1073,40 @@ struct FullPlayerVolumeSlider: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Increase volume")
         }
+    }
+}
+
+private struct MacPlayerShortcutsModifier: ViewModifier {
+    let isPanel: Bool
+    @Binding var showLyrics: Bool
+    @Binding var showQueue: Bool
+    let onToggleShuffle: () -> Void
+    let onCycleRepeat: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if targetEnvironment(macCatalyst)
+        content
+            .onReceive(NotificationCenter.default.publisher(for: .macToggleLyrics)) { _ in
+                if isPanel {
+                    showQueue = false
+                    showLyrics.toggle()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .macToggleQueue)) { _ in
+                if isPanel {
+                    showLyrics = false
+                    showQueue.toggle()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .macToggleShuffle)) { _ in
+                onToggleShuffle()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .macCycleRepeat)) { _ in
+                onCycleRepeat()
+            }
+        #else
+        content
+        #endif
     }
 }

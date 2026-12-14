@@ -260,31 +260,111 @@ struct AlbumDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
-            DetailStateContainer(
-                isLoading: viewModel.isLoading,
-                error: viewModel.error,
-                data: viewModel.album,
-                noun: "album",
-                emptyIcon: "music.note"
-            ) { album in
-                albumContent(for: album)
+        ZStack(alignment: .top) {
+            ScrollView {
+                DetailStateContainer(
+                    isLoading: viewModel.isLoading,
+                    error: viewModel.error,
+                    data: viewModel.album,
+                    noun: "album",
+                    emptyIcon: "music.note"
+                ) { album in
+                    albumContent(for: album)
+                }
+            }
+            .scrollDisabled(viewModel.isLoading || viewModel.error != nil || viewModel.album == nil)
+            .miniPlayerTracksScroll()
+
+            if PlatformCapabilities.usesDesktopLayout {
+                HStack {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.satoshi(size: 13, weight: .semibold))
+                            .foregroundStyle(AudiaTheme.textPrimary)
+                            .frame(width: 30, height: 30)
+                            .contentShape(Circle())
+                            .audiaGlassCircle()
+                    }
+                    .buttonStyle(BouncyScaleButtonStyle(scale: 0.90))
+                    .accessibilityLabel("Back")
+
+                    Spacer()
+
+                    if let album = viewModel.album {
+                        Menu {
+                            Button {
+                                Task { await viewModel.toggleSave() }
+                            } label: {
+                                Label(viewModel.isSaved ? "Saved" : "Save to Library", systemImage: viewModel.isSaved ? "bookmark.fill" : "bookmark")
+                            }
+
+                            Button {
+                                let np = NowPlaying.shared
+                                np.queueSongs.append(contentsOf: album.songs)
+                                np.persistQueueState()
+                            } label: {
+                                Label("Add to Queue", systemImage: "list.bullet")
+                            }
+
+                            Button {
+                                for song in album.songs {
+                                    Task { await DownloadManager.shared.download(song: song) }
+                                }
+                            } label: {
+                                Label("Download", systemImage: "arrow.down.circle")
+                            }
+
+                            Divider()
+
+                            Button {
+                                let shareItem: Any = URL.albumShareURL(id: album.browseId) ?? "\(album.title) — \(album.artists.map(\.name).joined(separator: ", "))"
+                                presentShareSheet(items: [shareItem])
+                            } label: {
+                                Label("Share", systemImage: "square.and.arrow.up")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.satoshi(size: 13, weight: .semibold))
+                                .foregroundStyle(AudiaTheme.textPrimary)
+                                .frame(width: 30, height: 30)
+                                .contentShape(Circle())
+                                .audiaGlassCircle()
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("More options")
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
             }
         }
-        .scrollDisabled(viewModel.isLoading || viewModel.error != nil || viewModel.album == nil)
-        .miniPlayerTracksScroll()
-        .navigationTitle(viewModel.album?.title ?? "")
+        .navigationTitle(PlatformCapabilities.usesDesktopLayout ? "" : (viewModel.album?.title ?? ""))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(PlatformCapabilities.usesDesktopLayout ? .hidden : .visible, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(action: { showMoreSheet = true }) {
-                    Image(systemName: "ellipsis")
-                        .font(.satoshi(size: 16, weight: .semibold))
-                        .foregroundStyle(AudiaTheme.textPrimary)
-                        .frame(width: 32, height: 32)
+            if !PlatformCapabilities.usesDesktopLayout {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(action: { showMoreSheet = true }) {
+                        Image(systemName: "ellipsis")
+                            .font(.satoshi(size: 16, weight: .semibold))
+                            .foregroundStyle(AudiaTheme.textPrimary)
+                            .frame(width: 32, height: 32)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("More options")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("More options")
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { !PlatformCapabilities.usesDesktopLayout && showMoreSheet },
+            set: { showMoreSheet = $0 }
+        )) {
+            if let album = viewModel.album {
+                AlbumMoreSheet(
+                    album: album,
+                    isSaved: viewModel.isSaved,
+                    onToggleSave: { Task { await viewModel.toggleSave() } }
+                )
             }
         }
         .task {
@@ -319,7 +399,7 @@ struct AlbumDetailView: View {
     private func header(for album: AlbumDetailInfo) -> some View {
         VStack(spacing: 12) {
             if PlatformCapabilities.usesDesktopLayout {
-                DesktopCollectionHeader(title: album.title, kind: "ALBUM", topPadding: 0) {
+                DesktopCollectionHeader(title: album.title, kind: "ALBUM", topPadding: 66) {
                     AsyncImageView(url: album.thumbnailUrl).scaledToFill()
                 }
             } else {
@@ -377,7 +457,10 @@ struct AlbumDetailView: View {
             )
         }
         .padding(.vertical, 16)
-        .sheet(isPresented: $showMoreSheet) {
+        .sheet(isPresented: Binding(
+            get: { !PlatformCapabilities.usesDesktopLayout && showMoreSheet },
+            set: { showMoreSheet = $0 }
+        )) {
             if let album = viewModel.album {
                 AlbumMoreSheet(
                     album: album,

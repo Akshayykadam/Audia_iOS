@@ -36,6 +36,11 @@ struct NowPlayingPaneBackground: View {
                         .opacity(isLight ? (PlatformCapabilities.usesDesktopLayout ? 0.14 : 0.24) : (PlatformCapabilities.usesDesktopLayout ? 0.18 : 0.55))
                 }
 
+                if PlatformCapabilities.usesDesktopLayout, #available(iOS 18.0, *) {
+                    DesktopAmbientMesh(colors: colors, isLight: isLight)
+                        .opacity(isLight ? 0.42 : 0.56)
+                }
+
                 LinearGradient(
                     colors: isLight
                         ? [
@@ -52,6 +57,11 @@ struct NowPlayingPaneBackground: View {
                     endPoint: .bottomTrailing
                 )
 
+                if PlatformCapabilities.usesDesktopLayout, #available(iOS 18.0, *) {
+                    DesktopAmbientMesh(colors: colors, isLight: isLight)
+                        .opacity(isLight ? 0.42 : 0.56)
+                }
+
                 LinearGradient(
                     colors: isLight
                         ? [.white.opacity(0.18), .white.opacity(0.28), .white.opacity(0.72)]
@@ -64,6 +74,43 @@ struct NowPlayingPaneBackground: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+@available(iOS 18.0, *)
+private struct DesktopAmbientMesh: View {
+    let colors: [Color]
+    let isLight: Bool
+
+    private var palette: [Color] {
+        let base = isLight ? Color(white: 0.94) : Color(white: 0.08)
+        let c1 = colors.first ?? base
+        let c2 = colors.dropFirst().first ?? c1.opacity(0.75)
+        let c3 = colors.dropFirst(2).first ?? c2.opacity(0.65)
+        return [
+            c1, c2, base,
+            c2, c3, c1.opacity(0.7),
+            base, c3.opacity(0.6), base
+        ]
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 12.0)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate * 0.25
+            let dx = Float(sin(t) * 0.08)
+            let dy = Float(cos(t * 0.8) * 0.08)
+            MeshGradient(
+                width: 3,
+                height: 3,
+                points: [
+                    [0.0, 0.0], [0.5, 0.0], [1.0, 0.0],
+                    [0.0, 0.5], [0.5 + dx, 0.5 + dy], [1.0, 0.5],
+                    [0.0, 1.0], [0.5, 1.0], [1.0, 1.0]
+                ],
+                colors: palette
+            )
+            .blur(radius: 28)
+        }
     }
 }
 
@@ -83,13 +130,11 @@ struct NowPlayingPaneHeader<Actions: View>: View {
             Spacer(minLength: 4)
             actions()
 
-            if !PlatformCapabilities.usesDesktopLayout || presentation == .card {
-                NowPlayingPaneButton(
-                    title: "Hide Now Playing",
-                    icon: presentation == .card ? "xmark" : "sidebar.right",
-                    action: onCollapse
-                )
-            }
+            NowPlayingPaneButton(
+                title: presentation == .card ? "Close" : "Minimize Player",
+                icon: presentation == .card ? "xmark" : "sidebar.right",
+                action: onCollapse
+            )
         }
         .padding(.horizontal, 12)
         .padding(.top, PlatformCapabilities.usesDesktopLayout ? 0 : 8)
@@ -184,25 +229,35 @@ struct ProgressBar: View {
     let onEditingChanged: (Bool) -> Void
     @Environment(\.colorScheme) private var colorScheme
     @State private var isDragging = false
+    @State private var isHovered = false
     @State private var lastHapticStep = -1
 
     var body: some View {
         GeometryReader { geo in
             let width = geo.size.width
             let elapsedWidth = max(0, min(width, width * CGFloat(progress)))
+            let trackHeight: CGFloat = PlatformCapabilities.usesDesktopLayout
+                ? ((isDragging || isHovered) ? 9 : 5)
+                : (isDragging ? 11 : 7)
 
             ZStack(alignment: .leading) {
                 // Remaining track (unwatched)
                 Capsule()
                     .fill(Color.primary.opacity(colorScheme == .dark ? 0.22 : 0.14))
-                    .frame(height: isDragging ? 11 : 7)
+                    .frame(height: trackHeight)
 
                 // Elapsed track (watched, marked)
                 Capsule()
                     .fill(AudiaTheme.primary)
-                    .frame(width: elapsedWidth, height: isDragging ? 11 : 7)
+                    .frame(width: elapsedWidth, height: trackHeight)
             }
             .animation(.spring(response: 0.25, dampingFraction: 0.8), value: isDragging)
+            .animation(.easeOut(duration: 0.16), value: isHovered)
+            .onHover { hovering in
+                if PlatformCapabilities.usesDesktopLayout {
+                    isHovered = hovering
+                }
+            }
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)

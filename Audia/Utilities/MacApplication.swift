@@ -13,9 +13,25 @@ extension AppDelegate {
             UIKeyCommand(title: "Play / Pause", action: #selector(toggleMacPlayback), input: "p", modifierFlags: [.command, .shift]),
             UIKeyCommand(title: "Next", action: #selector(nextMacTrack), input: UIKeyCommand.inputRightArrow, modifierFlags: .command),
             UIKeyCommand(title: "Previous", action: #selector(previousMacTrack), input: UIKeyCommand.inputLeftArrow, modifierFlags: .command),
-            UIKeyCommand(title: "Show Player", action: #selector(showMacPlayer), input: "l", modifierFlags: [.command, .shift])
+            UIMenu(title: "", options: .displayInline, children: [
+                UIKeyCommand(title: "Toggle Shuffle", action: #selector(toggleMacShuffle), input: "s", modifierFlags: .command),
+                UIKeyCommand(title: "Cycle Repeat", action: #selector(cycleMacRepeat), input: "r", modifierFlags: .command)
+            ]),
+            UIMenu(title: "", options: .displayInline, children: [
+                UIKeyCommand(title: "Show Player", action: #selector(showMacPlayer), input: "l", modifierFlags: [.command, .shift]),
+                UIKeyCommand(title: "Toggle Lyrics", action: #selector(toggleMacLyrics), input: "y", modifierFlags: [.command, .shift]),
+                UIKeyCommand(title: "Toggle Queue", action: #selector(toggleMacQueue), input: "q", modifierFlags: [.command, .shift])
+            ])
         ])
         builder.insertSibling(playback, afterMenu: .view)
+        let navigation = UIMenu(title: "", options: .displayInline, children: [
+            UIKeyCommand(title: "Home", action: #selector(selectHomeTab), input: "1", modifierFlags: .command),
+            UIKeyCommand(title: "Search", action: #selector(selectSearchTab), input: "2", modifierFlags: .command),
+            UIKeyCommand(title: "Podcasts", action: #selector(selectPodcastsTab), input: "3", modifierFlags: .command),
+            UIKeyCommand(title: "Library", action: #selector(selectLibraryTab), input: "4", modifierFlags: .command),
+            UIKeyCommand(title: "Back", action: #selector(navigateMacBack), input: "[", modifierFlags: .command)
+        ])
+        builder.insertChild(navigation, atStartOfMenu: .view)
         builder.insertChild(UIMenu(title: "", options: .displayInline, children: [
             UIKeyCommand(title: "Search", action: #selector(openMacSearch), input: "f", modifierFlags: .command),
             UICommand(title: "Open Music Link…", action: #selector(openMacLink))
@@ -28,8 +44,17 @@ extension AppDelegate {
             await MacAppUpdater.shared.checkForUpdates(userInitiated: true)
         }
     }
+    @objc private func selectHomeTab() { AppRouter.shared.selectedTabIndex = 0 }
+    @objc private func selectSearchTab() { AppRouter.shared.selectedTabIndex = 1 }
     @objc private func openMacSearch() { AppRouter.shared.selectedTabIndex = 1 }
+    @objc private func selectPodcastsTab() { AppRouter.shared.selectedTabIndex = 2 }
+    @objc private func selectLibraryTab() { AppRouter.shared.selectedTabIndex = 3 }
+    @objc private func navigateMacBack() { AppRouter.shared.popActiveRoute() }
     @objc private func showMacPlayer() { AppRouter.shared.expandPlayer() }
+    @objc private func toggleMacLyrics() { NotificationCenter.default.post(name: .macToggleLyrics, object: nil) }
+    @objc private func toggleMacQueue() { NotificationCenter.default.post(name: .macToggleQueue, object: nil) }
+    @objc private func toggleMacShuffle() { NotificationCenter.default.post(name: .macToggleShuffle, object: nil) }
+    @objc private func cycleMacRepeat() { NotificationCenter.default.post(name: .macCycleRepeat, object: nil) }
     @objc private func toggleMacPlayback() {
         if PodcastPlayerController.shared.isActiveAudioSession {
             PodcastPlayerController.shared.togglePlayPause()

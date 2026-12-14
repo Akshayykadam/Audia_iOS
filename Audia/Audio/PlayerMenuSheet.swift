@@ -9,6 +9,10 @@ import Combine
 import AVFoundation
 import MediaPlayer
 import GRDB
+#if targetEnvironment(macCatalyst)
+import CoreAudio
+import AudioToolbox
+#endif
 
 /// library/download/details rows.
 struct PlayerMenuSheet: View {
@@ -17,7 +21,7 @@ struct PlayerMenuSheet: View {
     var onCollapseRequest: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var settings: SettingsStore
+    @ObservedObject private var settings = SettingsStore.shared
 
     enum Destination: Hashable {
         case eqList
@@ -753,27 +757,132 @@ struct SongDetailsView: View {
 #if targetEnvironment(macCatalyst)
 @MainActor
 final class SystemVolumeObserver: ObservableObject {
-    @Published var volume: Float = Float(SettingsStore.shared.playerVolume)
-    private var observation: AnyCancellable?
+    @Published var volume: Float = 1.0
     private var lastNonZeroVolume: Float = 0.5
+    private var observedDeviceID: AudioDeviceID = kAudioObjectUnknown
+    private var volumeListenerBlock: AudioObjectPropertyListenerBlock?
+    private var defaultDeviceListenerBlock: AudioObjectPropertyListenerBlock?
+    // Self.virtualMainVolumeSelector ('vmvc')
+    private static let virtualMainVolumeSelector: AudioObjectPropertySelector = 0x766D7663
 
     init() {
-        observation = SettingsStore.shared.$playerVolume.sink { [weak self] value in
-            self?.volume = Float(value)
+        // Ensure app-level attenuation stays at 1.0 so macOS system volume is the single source of truth.
+        if SettingsStore.shared.playerVolume != 1.0 {
+            SettingsStore.shared.playerVolume = 1.0
+            PlayerController.shared.applyPlayerVolume()
+            PodcastPlayerController.shared.applyPlayerVolume()
+        }
+        refreshDefaultDeviceAndVolume()
+        installDefaultDeviceListener()
+    }
+
+    deinit {
+        if observedDeviceID != kAudioObjectUnknown, let block = volumeListenerBlock {
+            var addr = AudioObjectPropertyAddress(
+                mSelector: Self.virtualMainVolumeSelector,
+                mScope: kAudioDevicePropertyScopeOutput,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            AudioObjectRemovePropertyListenerBlock(observedDeviceID, &addr, DispatchQueue.main, block)
+        }
+        if let block = defaultDeviceListenerBlock {
+            var addr = AudioObjectPropertyAddress(
+                mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, DispatchQueue.main, block)
         }
     }
 
     func setVolume(_ value: Float) {
         let clamped = max(0, min(1, value))
-        SettingsStore.shared.playerVolume = Double(clamped)
         volume = clamped
-        PlayerController.shared.applyPlayerVolume()
-        PodcastPlayerController.shared.applyPlayerVolume()
+        let device = defaultOutputDeviceID()
+        guard device != kAudioObjectUnknown else { return }
+        var addr = AudioObjectPropertyAddress(
+            mSelector: Self.virtualMainVolumeSelector,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var vol = Float32(clamped)
+        AudioObjectSetPropertyData(device, &addr, 0, nil, UInt32(MemoryLayout<Float32>.size), &vol)
     }
 
     func toggleMute() {
         if volume > 0.01 { lastNonZeroVolume = volume; setVolume(0) }
         else { setVolume(lastNonZeroVolume) }
+    }
+
+    private func defaultOutputDeviceID() -> AudioDeviceID {
+        var deviceID = AudioDeviceID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &deviceID)
+        return status == noErr ? deviceID : kAudioObjectUnknown
+    }
+
+    private func readSystemVolume(device: AudioDeviceID) -> Float? {
+        guard device != kAudioObjectUnknown else { return nil }
+        var vol: Float32 = 0
+        var size = UInt32(MemoryLayout<Float32>.size)
+        var addr = AudioObjectPropertyAddress(
+            mSelector: Self.virtualMainVolumeSelector,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let status = AudioObjectGetPropertyData(device, &addr, 0, nil, &size, &vol)
+        return status == noErr ? max(0, min(1, Float(vol))) : nil
+    }
+
+    private func refreshDefaultDeviceAndVolume() {
+        if observedDeviceID != kAudioObjectUnknown, let block = volumeListenerBlock {
+            var addr = AudioObjectPropertyAddress(
+                mSelector: Self.virtualMainVolumeSelector,
+                mScope: kAudioDevicePropertyScopeOutput,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            AudioObjectRemovePropertyListenerBlock(observedDeviceID, &addr, DispatchQueue.main, block)
+            volumeListenerBlock = nil
+        }
+
+        let device = defaultOutputDeviceID()
+        observedDeviceID = device
+        if let current = readSystemVolume(device: device) {
+            volume = current
+        }
+
+        guard device != kAudioObjectUnknown else { return }
+        var addr = AudioObjectPropertyAddress(
+            mSelector: Self.virtualMainVolumeSelector,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            guard let self else { return }
+            if let updated = self.readSystemVolume(device: device) {
+                self.volume = updated
+            }
+        }
+        volumeListenerBlock = block
+        AudioObjectAddPropertyListenerBlock(device, &addr, DispatchQueue.main, block)
+    }
+
+    private func installDefaultDeviceListener() {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            self?.refreshDefaultDeviceAndVolume()
+        }
+        defaultDeviceListenerBlock = block
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, DispatchQueue.main, block)
     }
 }
 #else

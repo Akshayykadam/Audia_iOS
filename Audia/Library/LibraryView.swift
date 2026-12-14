@@ -18,6 +18,7 @@ struct LibraryView: View {
     @State private var showCreateDialog = false
     @State private var playlistToDelete: PlaylistEntity?
     @State private var playlistSongIDs: [String: [String]] = [:]
+    @AppStorage("macPinnedLibraryIDs") private var pinnedIDsRaw = ""
     @ObservedObject private var nowPlaying = NowPlaying.shared
 
     @ObservedObject private var router = AppRouter.shared
@@ -146,6 +147,9 @@ struct LibraryView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 Color.clear.frame(height: 62)
+                if PlatformCapabilities.usesDesktopLayout {
+                    pinnedDesktopSection
+                }
                 autoPlaylistsList
                 playlistsAndAlbumsSection
             }
@@ -153,6 +157,88 @@ struct LibraryView: View {
         }
         .scrollIndicators(.automatic)
         .miniPlayerTracksScroll()
+    }
+
+    private var pinnedIDs: [String] {
+        pinnedIDsRaw.split(separator: ",").map(String.init)
+    }
+
+    private func isPinned(_ id: String) -> Bool {
+        pinnedIDs.contains(id)
+    }
+
+    private func togglePinned(_ id: String) {
+        var current = pinnedIDs
+        if let idx = current.firstIndex(of: id) {
+            current.remove(at: idx)
+        } else {
+            if current.count >= 6 { current.removeLast() }
+            current.insert(id, at: 0)
+        }
+        pinnedIDsRaw = current.joined(separator: ",")
+    }
+
+    @ViewBuilder
+    private var pinnedDesktopSection: some View {
+        let pinnedPlaylists = playlists.filter { isPinned($0.id) }
+        let pinnedAlbums = albums.filter { isPinned($0.id) }
+        if !pinnedPlaylists.isEmpty || !pinnedAlbums.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Pinned")
+                    .font(.satoshi(size: 18, weight: .bold))
+                    .foregroundStyle(AudiaTheme.textPrimary)
+                    .padding(.horizontal, 24)
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 200), spacing: 14)], spacing: 14) {
+                    ForEach(pinnedPlaylists, id: \.id) { playlist in
+                        NavigationLink(value: DetailRoute.playlist(playlistId: playlist.id)) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                AsyncImageView(url: playlist.thumbnailUrl)
+                                    .aspectRatio(1, contentMode: .fill)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                Text(playlist.name)
+                                    .font(.satoshi(size: 13, weight: .semibold))
+                                    .foregroundStyle(AudiaTheme.textPrimary)
+                                    .lineLimit(1)
+                            }
+                            .padding(8)
+                            .audiaGlassCard(cornerRadius: 16, isInteractive: true)
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button { togglePinned(playlist.id) } label: {
+                                Label("Unpin", systemImage: "pin.slash")
+                            }
+                        }
+                    }
+
+                    ForEach(pinnedAlbums, id: \.id) { album in
+                        NavigationLink(value: DetailRoute.album(browseId: album.id)) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                AsyncImageView(url: album.thumbnailUrl)
+                                    .aspectRatio(1, contentMode: .fill)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                Text(album.title)
+                                    .font(.satoshi(size: 13, weight: .semibold))
+                                    .foregroundStyle(AudiaTheme.textPrimary)
+                                    .lineLimit(1)
+                            }
+                            .padding(8)
+                            .audiaGlassCard(cornerRadius: 16, isInteractive: true)
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button { togglePinned(album.id) } label: {
+                                Label("Unpin", systemImage: "pin.slash")
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 24)
+            }
+            .padding(.top, 10)
+            .padding(.bottom, 8)
+        }
     }
 
     private var podcastsListSection: some View {
@@ -357,6 +443,19 @@ struct LibraryView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
+        .contextMenu {
+            if PlatformCapabilities.usesDesktopLayout {
+                Button { togglePinned(playlist.id) } label: {
+                    Label(isPinned(playlist.id) ? "Unpin" : "Pin to Top", systemImage: isPinned(playlist.id) ? "pin.slash" : "pin")
+                }
+            }
+            Button { Task { await playPlaylist(playlist) } } label: {
+                Label("Play", systemImage: "play.fill")
+            }
+            Button { Task { await addPlaylistToQueue(playlist) } } label: {
+                Label("Add to Queue", systemImage: "text.badge.plus")
+            }
+        }
     }
 
     private func playlistSubtitle(_ playlist: PlaylistEntity) -> String? {
@@ -397,6 +496,13 @@ struct LibraryView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
+        .contextMenu {
+            if PlatformCapabilities.usesDesktopLayout {
+                Button { togglePinned(album.id) } label: {
+                    Label(isPinned(album.id) ? "Unpin" : "Pin to Top", systemImage: isPinned(album.id) ? "pin.slash" : "pin")
+                }
+            }
+        }
     }
 
     private func playlistMenu(playlist: PlaylistEntity) -> some View {

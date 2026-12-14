@@ -133,10 +133,19 @@ final class NowPlaying: ObservableObject {
     private static let shuffleKey = "nowPlaying.shuffle"
     private static let repeatKey = "nowPlaying.repeat"
     private static let playbackModeKey = "nowPlaying.playbackMode"
+    private static let currentTimeKey = "nowPlaying.currentTime"
+    private static let currentTimeVideoIdKey = "nowPlaying.currentTimeVideoId"
+    private var lastPositionSaveAt: Date = .distantPast
 
     private init() {
         Task { @MainActor in
             self.restoreQueueIfNeeded()
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.persistCurrentPosition() }
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.persistCurrentPosition() }
         }
     }
 
@@ -172,9 +181,23 @@ final class NowPlaying: ObservableObject {
         }
         queueIndex = max(0, queueIndex)
         if songs.indices.contains(queueIndex) {
-            update(with: songs[queueIndex], preloadNext: false, isPlaying: false)
+            let song = songs[queueIndex]
+            update(with: song, preloadNext: false, isPlaying: false)
             stopTimer()
+            if UserDefaults.standard.string(forKey: Self.currentTimeVideoIdKey) == song.videoId {
+                let savedTime = UserDefaults.standard.double(forKey: Self.currentTimeKey)
+                if savedTime > 0 && (duration <= 0 || savedTime < duration) {
+                    currentTime = savedTime
+                    PlayerController.shared.pendingResumeAt = savedTime
+                }
+            }
         }
+    }
+
+    func persistCurrentPosition() {
+        guard SettingsStore.shared.persistQueue, let vid = videoId, !vid.isEmpty else { return }
+        UserDefaults.standard.set(vid, forKey: Self.currentTimeVideoIdKey)
+        UserDefaults.standard.set(currentTime, forKey: Self.currentTimeKey)
     }
 
     func persistQueueState() {
@@ -901,6 +924,11 @@ final class NowPlaying: ObservableObject {
             duration = nextDur
         }
         saveEpisodePositionIfNeeded(force: false)
+        let now = Date()
+        if now.timeIntervalSince(lastPositionSaveAt) >= 2.0 {
+            lastPositionSaveAt = now
+            persistCurrentPosition()
+        }
     }
 
     private func saveEpisodePositionIfNeeded(force: Bool) {

@@ -400,6 +400,7 @@ struct PlaylistDetailView: View {
     @State private var showCoverPicker = false
     @State private var selectedCoverItem: PhotosPickerItem?
     @State private var renameText = ""
+    @AppStorage("macPlaylistTableView") private var useMacTableView = true
     @State private var pendingRoute: DetailRoute?
     @ObservedObject private var likeStore = LikeStore.shared
 
@@ -749,6 +750,22 @@ struct PlaylistDetailView: View {
                     if viewModel.autoRoute != nil {
                         Spacer(minLength: 0)
                         sortControls
+                    } else if PlatformCapabilities.usesDesktopLayout {
+                        Spacer(minLength: 0)
+                    }
+
+                    if PlatformCapabilities.usesDesktopLayout {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                useMacTableView.toggle()
+                            }
+                        } label: {
+                            Image(systemName: useMacTableView ? "list.bullet" : "tablecells")
+                                .font(.system(size: 13, weight: .semibold))
+                                .frame(width: 30, height: 30)
+                        }
+                        .buttonStyle(DesktopControlStyle())
+                        .help(useMacTableView ? "Switch to Card List" : "Switch to Table View")
                     }
                 }
             }
@@ -969,20 +986,58 @@ struct PlaylistDetailView: View {
 
     @ViewBuilder
     private func songList(for playlist: PlaylistDetailInfo) -> some View {
-        ForEach(Array(playlist.songs.enumerated()), id: \.offset) { index, song in
-            SongRowView(
-                song: song,
-                showDownloadButton: true,
-                onTap: { playSong(song, in: playlist) },
-                onNavigate: { pendingRoute = $0 },
-                onRemoveFromPlaylist: isEditable ? {
-                    Task { await removeSong(song) }
-                } : nil
-            )
+        if PlatformCapabilities.usesDesktopLayout && useMacTableView {
+            macSongTable(for: playlist)
+        } else {
+            ForEach(Array(playlist.songs.enumerated()), id: \.offset) { index, song in
+                SongRowView(
+                    song: song,
+                    showDownloadButton: true,
+                    onTap: { playSong(song, in: playlist) },
+                    onNavigate: { pendingRoute = $0 },
+                    onRemoveFromPlaylist: isEditable ? {
+                        Task { await removeSong(song) }
+                    } : nil
+                )
 
-            if index < playlist.songs.count - 1 {
-                Divider()
-                    .padding(.leading, 84)
+                if index < playlist.songs.count - 1 {
+                    Divider()
+                        .padding(.leading, 84)
+                }
+            }
+        }
+    }
+
+    private func macSongTable(for playlist: PlaylistDetailInfo) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Text("#")
+                    .frame(width: 28, alignment: .trailing)
+                Text("Title")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("Artist")
+                    .frame(width: 170, alignment: .leading)
+                Text("Album")
+                    .frame(width: 160, alignment: .leading)
+                Text("Time")
+                    .frame(width: 48, alignment: .trailing)
+            }
+            .font(.satoshi(size: 11, weight: .semibold))
+            .foregroundStyle(AudiaTheme.textSecondary)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 8)
+
+            Divider().padding(.horizontal, 24)
+
+            ForEach(Array(playlist.songs.enumerated()), id: \.offset) { index, song in
+                MacPlaylistTableRow(
+                    index: index,
+                    song: song,
+                    onPlay: { playSong(song, in: playlist) },
+                    onRemoveFromPlaylist: isEditable ? {
+                        Task { await removeSong(song) }
+                    } : nil
+                )
             }
         }
     }
@@ -1305,5 +1360,124 @@ private struct PlaylistDownloadAllButton: View {
         .buttonStyle(BouncyScaleButtonStyle(scale: 0.90))
         .disabled(allDownloaded)
         .accessibilityLabel(s.downloading ? "Stop downloading" : (allDownloaded ? "Playlist downloaded" : "Download all songs"))
+    }
+}
+
+private struct MacPlaylistTableRow: View {
+    let index: Int
+    let song: SongItem
+    let onPlay: () -> Void
+    let onRemoveFromPlaylist: (() -> Void)?
+
+    @ObservedObject private var np = NowPlaying.shared
+    @State private var isHovered = false
+
+    private var isCurrent: Bool {
+        np.videoId == song.videoId
+    }
+
+    private var durationText: String {
+        let duration = song.duration
+        guard duration > 0 else { return "–" }
+        let m = duration / 60
+        let s = duration % 60
+        return String(format: "%d:%02d", m, s)
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Group {
+                if isHovered {
+                    Button(action: onPlay) {
+                        Image(systemName: isCurrent && np.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(AudiaTheme.primary)
+                    }
+                    .buttonStyle(.plain)
+                } else if isCurrent {
+                    Image(systemName: "speaker.wave.2.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(AudiaTheme.primary)
+                } else {
+                    Text("\(index + 1)")
+                        .font(.satoshi(size: 12))
+                        .foregroundStyle(AudiaTheme.textSecondary)
+                }
+            }
+            .frame(width: 28, alignment: .trailing)
+
+            HStack(spacing: 10) {
+                AsyncImageView(url: song.thumbnailUrl)
+                    .frame(width: 32, height: 32)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                Text(song.title)
+                    .font(.satoshi(size: 13, weight: isCurrent ? .bold : .medium))
+                    .foregroundStyle(isCurrent ? AudiaTheme.primary : AudiaTheme.textPrimary)
+                    .lineLimit(1)
+
+                if song.isExplicit {
+                    Text("E")
+                        .font(.satoshi(size: 9, weight: .bold))
+                        .foregroundStyle(AudiaTheme.textSecondary)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(AudiaTheme.surfaceVariant, in: RoundedRectangle(cornerRadius: 3))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text(song.artists.map(\.name).joined(separator: ", "))
+                .font(.satoshi(size: 12))
+                .foregroundStyle(AudiaTheme.textSecondary)
+                .lineLimit(1)
+                .frame(width: 170, alignment: .leading)
+
+            Text(song.album ?? "–")
+                .font(.satoshi(size: 12))
+                .foregroundStyle(AudiaTheme.textSecondary)
+                .lineLimit(1)
+                .frame(width: 160, alignment: .leading)
+
+            Text(durationText)
+                .font(.satoshi(size: 12))
+                .foregroundStyle(AudiaTheme.textSecondary)
+                .frame(width: 48, alignment: .trailing)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isHovered ? Color.primary.opacity(0.06) : (index % 2 == 1 ? Color.primary.opacity(0.025) : Color.clear))
+        )
+        .padding(.horizontal, 12)
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .onTapGesture(count: 2, perform: onPlay)
+        .contextMenu {
+            Button(action: onPlay) {
+                Label("Play", systemImage: "play.fill")
+            }
+            Button {
+                let insertIndex = min(np.queueIndex + 1, np.queueSongs.count)
+                np.queueSongs.insert(song, at: insertIndex)
+                np.repairQueueIndex()
+                np.persistQueueState()
+            } label: {
+                Label("Play Next", systemImage: "text.insert")
+            }
+            Button {
+                np.queueSongs.append(song)
+                np.persistQueueState()
+            } label: {
+                Label("Add to Queue", systemImage: "text.badge.plus")
+            }
+            if let onRemoveFromPlaylist {
+                Divider()
+                Button(role: .destructive, action: onRemoveFromPlaylist) {
+                    Label("Remove from Playlist", systemImage: "trash")
+                }
+            }
+        }
     }
 }

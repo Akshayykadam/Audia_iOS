@@ -312,6 +312,7 @@ struct ArtistDetailView: View {
             customTopBar
         }
         .onDisappear { linkResetTask?.cancel() }
+        .audiaScreenBackground()
     }
 
     private var customTopBar: some View {

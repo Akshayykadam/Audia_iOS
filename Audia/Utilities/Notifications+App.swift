@@ -12,4 +12,8 @@ extension Notification.Name {
     static let libraryPlaylistsUpdated = Notification.Name("libraryPlaylistsUpdated")
     static let podcastPlaybackUpdated = Notification.Name("podcastPlaybackUpdated")
     static let downloadStorageLimitReached = Notification.Name("downloadStorageLimitReached")
+    static let macToggleLyrics = Notification.Name("macToggleLyrics")
+    static let macToggleQueue = Notification.Name("macToggleQueue")
+    static let macToggleShuffle = Notification.Name("macToggleShuffle")
+    static let macCycleRepeat = Notification.Name("macCycleRepeat")
 }
