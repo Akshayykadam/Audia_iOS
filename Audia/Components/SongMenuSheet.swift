@@ -171,7 +171,11 @@ struct SongMenuSheet: View {
     }
 
     private func share() {
-        shareSong(song, downloadManager: downloadManager, afterDismiss: { dismiss() })
+        dismiss()
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            StoryShareRouter.shared.songToShare = song
+        }
     }
 
     private func navigate(_ route: DetailRoute) {

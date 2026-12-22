@@ -50,6 +50,7 @@ struct FullPlayerView: View {
     @AppStorage("playerShowLyrics") private var showLyrics = false
     @State private var pendingRoute: DetailRoute?
     @State private var showSongMenu = false
+    @State private var showShareSheet = false
     @State private var showArtistPicker = false
     @State private var isResolvingArtist = false
     @State private var artworkEntryOffset: CGFloat = 0
@@ -107,6 +108,11 @@ struct FullPlayerView: View {
                         onCollapse()
                     }
                 })
+            }
+        }
+        .sheet(isPresented: $showShareSheet) {
+            if let song = currentSongItem {
+                ShareSongSheet(song: song)
             }
         }
         .confirmationDialog("View Artist", isPresented: $showArtistPicker, titleVisibility: .visible) {
@@ -270,6 +276,9 @@ struct FullPlayerView: View {
                         icon: showLyrics ? "quote.bubble.fill" : "quote.bubble"
                     ) {
                         showLyrics.toggle()
+                    }
+                    NowPlayingPaneButton(title: "Share", icon: "square.and.arrow.up") {
+                        showShareSheet = true
                     }
                     NowPlayingPaneButton(title: "More options", icon: "ellipsis") {
                         showSongMenu = true
@@ -461,6 +470,20 @@ struct FullPlayerView: View {
                 }
                 .buttonStyle(BouncyScaleButtonStyle(scale: 0.88))
                 .accessibilityLabel("Lyrics")
+
+                Button {
+                    Haptics.light()
+                    showShareSheet = true
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                        .foregroundStyle(AudiaTheme.textPrimary)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Circle())
+                        .audiaGlassCircle(isActive: false, tint: adaptiveButtonTint)
+                }
+                .buttonStyle(BouncyScaleButtonStyle(scale: 0.88))
+                .accessibilityLabel("Share")
 
                 Button {
                     Haptics.light()

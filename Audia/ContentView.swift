@@ -12,6 +12,7 @@ struct ContentView: View {
     @ObservedObject private var nowPlaying = NowPlaying.shared
     @ObservedObject private var podcastPlayer = PodcastPlayerController.shared
     @ObservedObject private var syncPlay = SyncPlayManager.shared
+    @ObservedObject private var storyShareRouter = StoryShareRouter.shared
     #if targetEnvironment(macCatalyst)
     @ObservedObject private var macUpdater = MacAppUpdater.shared
     #endif
@@ -254,6 +255,9 @@ struct ContentView: View {
             MacUpdateSheet()
         }
         #endif
+        .sheet(item: $storyShareRouter.songToShare) { song in
+            ShareSongSheet(song: song)
+        }
         .onChange(of: nowPlaying.videoId) { _ in playerPanePodcastOverride = nil }
         .onChange(of: podcastPlayer.isActiveAudioSession) { _ in playerPanePodcastOverride = nil }
         .environmentObject(scrollState)
@@ -949,18 +953,25 @@ struct AudiaSolidTabBar: View {
     private func tabIcon(slot: Int, title: String, icon: String, selectedIcon: String) -> some View {
         let isSelected = selectedSlot == slot
         let name = isSelected ? selectedIcon : icon
-        Group {
-            if name.hasPrefix("asset:") {
-                let assetName = String(name.dropFirst(6))
-                Image(assetName)
-                    .renderingMode(.template)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: 26, height: 26)
-            } else {
-                Image(systemName: name)
-                    .font(.system(size: 22, weight: isSelected ? .semibold : .medium))
+        VStack(spacing: 2) {
+            Group {
+                if name.hasPrefix("asset:") {
+                    let assetName = String(name.dropFirst(6))
+                    Image(assetName)
+                        .renderingMode(.template)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 21, height: 21)
+                } else {
+                    Image(systemName: name)
+                        .font(.system(size: 19, weight: isSelected ? .semibold : .medium))
+                        .frame(height: 21)
+                }
             }
+
+            Text(title)
+                .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
+                .lineLimit(1)
         }
         .foregroundStyle(isSelected ? activeTint : AudiaTheme.textSecondary)
         .frame(width: itemWidth, height: 48)
@@ -1011,7 +1022,7 @@ struct AudiaSolidTabBar: View {
 
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 21, weight: isSelected ? .bold : .semibold))
-                    .foregroundStyle(isSelected ? activeTint : AudiaTheme.textPrimary)
+                    .foregroundStyle(isSelected ? activeTint : AudiaTheme.textSecondary)
             }
             .frame(width: 58, height: 58)
             .contentShape(Circle())

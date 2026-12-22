@@ -30,6 +30,7 @@ struct PlayerMenuSheet: View {
     @State private var showPlaylistPicker = false
     @State private var showArtistPicker = false
     @State private var showShareDialog = false
+    @State private var showStoryShareSheet = false
     @State private var isResolvingArtist = false
     @State private var isResolvingAlbum = false
     @StateObject private var volumeObserver = SystemVolumeObserver()
@@ -109,12 +110,18 @@ struct PlayerMenuSheet: View {
         .sheet(isPresented: $showPlaylistPicker) {
             AddSongToPlaylistSheet(song: song)
         }
+        .sheet(isPresented: $showStoryShareSheet) {
+            ShareSongSheet(song: song)
+        }
         .confirmationDialog("Share", isPresented: $showShareDialog, titleVisibility: .visible) {
+            Button("Share Story / Card") {
+                showStoryShareSheet = true
+            }
             Button("Copy Link") {
                 UIPasteboard.general.string = URL.songShareURL(videoId: song.videoId)?.absoluteString ?? song.webUrl
                 dismiss()
             }
-            Button("Share with Other Apps") {
+            Button("Share MP3 Audio") {
                 shareSong(song, downloadManager: downloadManager, afterDismiss: { dismiss() })
             }
             Button("Cancel", role: .cancel) {}

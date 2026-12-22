@@ -9,11 +9,16 @@ REVISION=a724ed99583dcfe2af497c794fdd6b24ddd54a4e
 source "$ROOT/scripts/ffmpeg_frameworks.sh"
 
 # Validate every library rather than accepting an iOS-only cache directory.
-if python3 "$ROOT/scripts/validate_mac_ffmpeg.py" "$FFMPEG_KIT_XCF" 2>/dev/null; then
+has_lame() {
+    local lib="$1/fk_libavcodec.xcframework/ios-arm64-maccatalyst/fk_libavcodec.framework/Versions/A/fk_libavcodec"
+    [ -f "$lib" ] && strings "$lib" | grep -q "libmp3lame"
+}
+
+if python3 "$ROOT/scripts/validate_mac_ffmpeg.py" "$FFMPEG_KIT_XCF" 2>/dev/null && has_lame "$FFMPEG_KIT_XCF"; then
     exit 0
 fi
 # A previously built staged bundle can populate a fresh local output cache.
-if python3 "$ROOT/scripts/validate_mac_ffmpeg.py" "$ROOT/build/ffmpeg-catalyst-staged" 2>/dev/null; then
+if python3 "$ROOT/scripts/validate_mac_ffmpeg.py" "$ROOT/build/ffmpeg-catalyst-staged" 2>/dev/null && has_lame "$ROOT/build/ffmpeg-catalyst-staged"; then
     python3 "$ROOT/scripts/merge_xcframeworks.py" "$ROOT/build/ffmpeg-catalyst-staged" "$FFMPEG_KIT_XCF"
     exit 0
 fi
@@ -33,7 +38,7 @@ if [ "$(git -C "$SOURCE" rev-parse HEAD)" != "$REVISION" ]; then
 fi
 (
     cd "$SOURCE"
-    SED=gsed ./ios.sh -x --spm --enable-lib-openssl \
+    SED=gsed ./ios.sh -x --spm --enable-lib-openssl --enable-lib-lame \
         --disable-arch-arm64 --disable-arch-arm64-simulator --disable-arch-arm64e \
         --disable-arch-x86-64 --disable-arch-x86-64-mac-catalyst \
         --mac-catalyst-target=16.0

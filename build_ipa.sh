@@ -68,7 +68,8 @@ FFMPEG_KIT_TAG="${FFMPEG_KIT_TAG:-v9.0.0}"
 mkdir -p "$BUILD_DIR"
 mkdir -p "$STAGE_DIR"
 
-if [ ! -d "$FFMPEG_KIT_XCF" ]; then
+if [ ! -d "$FFMPEG_KIT_XCF" ] || ! grep -qa "libmp3lame" "$FFMPEG_KIT_XCF/fk_libavcodec.xcframework/ios-arm64/fk_libavcodec.framework/fk_libavcodec" 2>/dev/null; then
+    rm -rf "$FFMPEG_KIT_XCF"
     echo "Building ffmpeg-kit-next ($FFMPEG_KIT_TAG)..."
     if [ ! -d "$FFMPEG_KIT_DIR" ]; then
         echo "    Cloning ffmpeg-kit-next..."
@@ -89,7 +90,7 @@ if [ ! -d "$FFMPEG_KIT_XCF" ]; then
     # Separate ios.sh runs recreate the output directory and drop the earlier
     # slice, which breaks device IPA linking. Disable unused default arches.
     echo "Building arm64 device + simulator XCFrameworks..."
-    SED=gsed ./ios.sh -x --spm --enable-lib-openssl \
+    SED=gsed ./ios.sh -x --spm --enable-lib-openssl --enable-lib-lame \
         --disable-arch-arm64e \
         --disable-arch-arm64-mac-catalyst \
         --disable-arch-x86-64 \

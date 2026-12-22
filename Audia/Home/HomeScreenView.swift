@@ -34,9 +34,9 @@ struct HomeScreenView: View {
                 if !PlatformCapabilities.usesDesktopLayout {
                     TabHeaderView(
                         title: "Home",
-                        scrimHeight: 165,
+                        scrimHeight: 175,
                         showListenTogether: true,
-                        useTranslucentScrim: true,
+                        useTranslucentScrim: false,
                         onAccount: { router.homePath.append(DetailRoute.settings) }
                     )
                 } else {

@@ -124,9 +124,15 @@ struct SongMenuActionsView: View {
             }
 
             Button {
-                shareSong(song, downloadManager: downloadManager)
+                StoryShareRouter.shared.songToShare = song
             } label: {
                 Label("Share", systemImage: "square.and.arrow.up")
+            }
+
+            Button {
+                shareSong(song, downloadManager: downloadManager)
+            } label: {
+                Label("Share MP3", systemImage: "waveform")
             }
         }
     }

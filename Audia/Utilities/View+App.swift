@@ -157,7 +157,7 @@ struct AudiaGlassCardModifier: ViewModifier {
             if colorScheme == .dark {
                 content
                     .glassEffect(
-                        .regular.tint(Color.black.opacity(PlatformCapabilities.usesDesktopLayout ? 0.28 : 0.68)).interactive(isInteractive),
+                        .regular.tint(Color.black.opacity(PlatformCapabilities.usesDesktopLayout ? 0.28 : 0.28)).interactive(isInteractive),
                         in: shape
                     )
                     .overlay {
@@ -203,8 +203,8 @@ struct AudiaGlassCapsuleModifier: ViewModifier {
                     )
             } else if colorScheme == .dark {
                 let darkTint = isActive
-                    ? (PlatformCapabilities.usesDesktopLayout ? Color.white.opacity(0.14) : Color.black.opacity(0.42))
-                    : Color.black.opacity(PlatformCapabilities.usesDesktopLayout ? 0.28 : 0.72)
+                    ? (PlatformCapabilities.usesDesktopLayout ? Color.white.opacity(0.14) : Color.black.opacity(0.20))
+                    : Color.black.opacity(0.28)
                 content
                     .glassEffect(
                         .regular.tint(darkTint).interactive(isInteractive),
@@ -264,8 +264,8 @@ struct AudiaGlassCircleModifier: ViewModifier {
                     )
             } else if colorScheme == .dark {
                 let darkTint = isActive
-                    ? (PlatformCapabilities.usesDesktopLayout ? Color.white.opacity(0.14) : Color.black.opacity(0.42))
-                    : Color.black.opacity(PlatformCapabilities.usesDesktopLayout ? 0.28 : 0.72)
+                    ? (PlatformCapabilities.usesDesktopLayout ? Color.white.opacity(0.14) : Color.black.opacity(0.20))
+                    : Color.black.opacity(0.28)
                 content
                     .glassEffect(
                         .regular.tint(darkTint).interactive(isInteractive),
@@ -442,9 +442,9 @@ struct AudiaBottomFadeScrim: View {
             LinearGradient(
                 stops: [
                     .init(color: AudiaTheme.background.opacity(0), location: 0.0),
-                    .init(color: AudiaTheme.background.opacity(0.32), location: 0.45),
-                    .init(color: AudiaTheme.background.opacity(0.68), location: 0.78),
-                    .init(color: AudiaTheme.background.opacity(0.88), location: 1.0)
+                    .init(color: AudiaTheme.background.opacity(0.20), location: 0.45),
+                    .init(color: AudiaTheme.background.opacity(0.48), location: 0.78),
+                    .init(color: AudiaTheme.background.opacity(0.72), location: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom

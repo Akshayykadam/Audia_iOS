@@ -124,8 +124,12 @@ struct SearchView: View {
 
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
-                    .foregroundStyle(AudiaTheme.textSecondary)
-                TextField("Search Music", text: $viewModel.fieldText)
+                    .foregroundStyle(AudiaTheme.textPrimary)
+                TextField(
+                    "",
+                    text: $viewModel.fieldText,
+                    prompt: Text("Search Music").foregroundColor(AudiaTheme.textPrimary)
+                )
                     .focused($fieldFocused)
                     .submitLabel(.search)
                     .autocorrectionDisabled()
