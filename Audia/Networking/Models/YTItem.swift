@@ -700,6 +700,7 @@ extension SongItem {
         self.isExplicit = false
         self.playlistId = nil
         self.likeStatus = nil
+        self.isVideo = entity.isVideo ? true : nil
     }
 
     init(entity: DownloadedTrackEntity) {

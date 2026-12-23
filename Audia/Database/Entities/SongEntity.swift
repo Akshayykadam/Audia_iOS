@@ -81,7 +81,7 @@ extension SongEntity {
             libraryRemoveToken: existing?.libraryRemoveToken ?? libraryRemoveToken,
             isEpisode: existing?.isEpisode ?? isEpisode,
             isUploaded: existing?.isUploaded ?? isUploaded,
-            isVideo: existing?.isVideo ?? isVideo,
+            isVideo: isVideo || (existing?.isVideo ?? false),
             createDate: existing?.createDate ?? Date(),
             modifyDate: Date()
         )

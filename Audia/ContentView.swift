@@ -17,8 +17,8 @@ struct ContentView: View {
     @ObservedObject private var macUpdater = MacAppUpdater.shared
     @State private var isMacFullScreenPlayer = false
     #endif
-    @State private var selectedTab = 0
-    @State private var visitedTabs: Set<Int> = [0]
+    @State private var selectedTab = AppRouter.shared.selectedTabIndex
+    @State private var visitedTabs: Set<Int> = [0, AppRouter.shared.selectedTabIndex]
     @State private var isExpanded = false
     @AppStorage("macPlayerPaneVisible") private var isPlayerPaneVisible = true
     @State private var isSidebarHidden = false
@@ -280,7 +280,10 @@ struct ContentView: View {
         .onChange(of: podcastPlayer.isActiveAudioSession) { _ in playerPanePodcastOverride = nil }
         .environmentObject(scrollState)
         .onAppear {
-            AppRouter.shared.selectedTabIndex = selectedTab
+            if selectedTab != router.selectedTabIndex {
+                selectedTab = router.selectedTabIndex
+            }
+            visitedTabs.insert(selectedTab)
             #if targetEnvironment(macCatalyst)
             MacAppUpdater.shared.checkOnLaunchIfNeeded()
             #endif
@@ -293,6 +296,7 @@ struct ContentView: View {
             }
         }
         .onChange(of: router.selectedTabIndex) { newIndex in
+            visitedTabs.insert(newIndex)
             if selectedTab != newIndex {
                 selectedTab = newIndex
             }

@@ -65,51 +65,57 @@ actor PlaybackManager {
             )
         }
 
-        if let cached = await StreamCache.shared.get(videoId: videoId) {
-            let queueSong = await queueSong(for: videoId)
-            await PlayerController.shared.play(
-                url: cached.streamUrl,
-                title: cached.title,
-                artist: cached.author,
-                videoId: videoId,
-                duration: cached.duration.flatMap { $0 > 0 ? TimeInterval($0) : nil },
-                artists: queueSong?.artists ?? [],
-                loudnessDb: cached.loudnessDb,
-                thumbnailUrl: queueSong?.thumbnailUrl
-            )
-            await publishVideoAvailability(result: cached, videoId: videoId, rowType: queueSong?.musicVideoType)
+        let (streamVideoId, counterpart) = await effectiveAudioTarget(for: videoId)
+
+        if let cached = await StreamCache.shared.get(videoId: streamVideoId) {
+            await playNetworkResult(cached, queueVideoId: videoId, counterpart: counterpart)
             return cached
         }
 
-        if let existing = inflightResolutions[videoId] {
+        if let existing = inflightResolutions[streamVideoId] {
             let result = try await existing.value
-            await playNetworkResult(result, videoId: videoId)
+            await playNetworkResult(result, queueVideoId: videoId, counterpart: counterpart)
             return result
         }
 
         let task = Task { [self] in
-            try await resolveAndPlayFromNetwork(videoId: videoId)
+            try await resolveAndPlayFromNetwork(
+                streamVideoId: streamVideoId,
+                queueVideoId: videoId,
+                counterpart: counterpart
+            )
         }
-        inflightResolutions[videoId] = task
-        defer { clearInflight(key: videoId) }
+        inflightResolutions[streamVideoId] = task
+        defer { clearInflight(key: streamVideoId) }
         return try await task.value
     }
 
     func retryPlayback(videoId: String, failedURL: String) async throws {
-        _ = try await resolveAndPlayFromNetwork(videoId: videoId, rejectedURL: failedURL)
+        let (streamVideoId, counterpart) = await effectiveAudioTarget(for: videoId)
+        _ = try await resolveAndPlayFromNetwork(
+            streamVideoId: streamVideoId,
+            queueVideoId: videoId,
+            counterpart: counterpart,
+            rejectedURL: failedURL
+        )
     }
 
-    private func resolveAndPlayFromNetwork(videoId: String, rejectedURL: String? = nil) async throws -> PlaybackResult {
+    private func resolveAndPlayFromNetwork(
+        streamVideoId: String,
+        queueVideoId: String,
+        counterpart: SongItem?,
+        rejectedURL: String? = nil
+    ) async throws -> PlaybackResult {
         var chain = await preferredChain(forDownload: false)
-        if let rejectedURL, let cached = await StreamCache.shared.get(videoId: videoId),
+        if let rejectedURL, let cached = await StreamCache.shared.get(videoId: streamVideoId),
            cached.streamUrl == rejectedURL {
-            await StreamCache.shared.remove(videoId: videoId)
+            await StreamCache.shared.remove(videoId: streamVideoId)
             let failedClients = chain.filter { $0.client.clientName == cached.clientName }
             chain.removeAll { $0.client.clientName == cached.clientName }
             chain.append(contentsOf: failedClients)
         }
         let result = try await AudiaStreamResolver.resolveFirstValid(
-            videoId: videoId,
+            videoId: streamVideoId,
             chain: chain,
             audioQuality: SettingsStore.shared.audioQuality,
             downloadQuality: SettingsStore.shared.downloadQuality,
@@ -119,25 +125,48 @@ actor PlaybackManager {
             using: InnerTubeClient.audiaShared,
             providers: .audiaLive
         )
-        await playNetworkResult(result, videoId: videoId)
+        await playNetworkResult(result, queueVideoId: queueVideoId, counterpart: counterpart)
         return result
     }
 
     @MainActor
-    private func playNetworkResult(_ result: PlaybackResult, videoId: String) async {
-        guard NowPlaying.shared.videoId == videoId else { return }
-        let queueSong = NowPlaying.shared.queueSongs.first { $0.videoId == videoId }
+    private func playNetworkResult(_ result: PlaybackResult, queueVideoId: String, counterpart: SongItem? = nil) async {
+        guard NowPlaying.shared.videoId == queueVideoId else { return }
+        let queueSong = NowPlaying.shared.queueSongs.first { $0.videoId == queueVideoId }
+        let effectiveTitle = counterpart?.title ?? result.title
+        let effectiveArtist = counterpart.map { $0.artists.map(\.name).joined(separator: ", ") } ?? result.author
+        let effectiveArtists = counterpart?.artists ?? queueSong?.artists ?? []
+        let effectiveDuration: TimeInterval? = {
+            if let d = counterpart?.duration, d > 0 { return TimeInterval(d) }
+            return result.duration.flatMap { $0 > 0 ? TimeInterval($0) : nil }
+        }()
+        let effectiveThumbnail = counterpart?.thumbnailUrl ?? queueSong?.thumbnailUrl
+
         await PlayerController.shared.play(
             url: result.streamUrl,
-            title: result.title,
-            artist: result.author,
-            videoId: videoId,
-            duration: result.duration.flatMap { $0 > 0 ? TimeInterval($0) : nil },
-            artists: queueSong?.artists ?? [],
+            title: effectiveTitle,
+            artist: effectiveArtist,
+            videoId: queueVideoId,
+            duration: effectiveDuration,
+            artists: effectiveArtists,
             loudnessDb: result.loudnessDb,
-            thumbnailUrl: queueSong?.thumbnailUrl
+            thumbnailUrl: effectiveThumbnail
         )
-        await publishVideoAvailability(result: result, videoId: videoId, rowType: queueSong?.musicVideoType)
+        if let counterpart {
+            NowPlaying.shared.updateVideoAvailability(
+                musicVideoType: counterpart.musicVideoType ?? "MUSIC_VIDEO_TYPE_ATV",
+                hasVideo: false
+            )
+        } else {
+            await publishVideoAvailability(result: result, videoId: queueVideoId, rowType: queueSong?.musicVideoType)
+        }
+    }
+
+    private func effectiveAudioTarget(for videoId: String) async -> (streamVideoId: String, counterpart: SongItem?) {
+        guard let counterpart = await SongCounterparts.shared.resolveIfWanted(videoId: videoId) else {
+            return (videoId, nil)
+        }
+        return (counterpart.videoId, counterpart)
     }
 
     private func clearInflight(key: String) {
@@ -228,19 +257,21 @@ actor PlaybackManager {
             return try await resolveFromNetwork(videoId: videoId, preferredFormat: preferredFormat, forDownload: true)
         }
 
-        if let cached = await StreamCache.shared.get(videoId: videoId) {
+        let streamVideoId = await effectiveAudioTarget(for: videoId).streamVideoId
+
+        if let cached = await StreamCache.shared.get(videoId: streamVideoId) {
             return cached
         }
 
-        if let existing = inflightResolutions[videoId] {
+        if let existing = inflightResolutions[streamVideoId] {
             return try await existing.value
         }
 
         let task = Task { [self] in
-            try await resolveFromNetwork(videoId: videoId, preferredFormat: preferredFormat, forDownload: false)
+            try await resolveFromNetwork(videoId: streamVideoId, preferredFormat: preferredFormat, forDownload: false)
         }
-        inflightResolutions[videoId] = task
-        defer { clearInflight(key: videoId) }
+        inflightResolutions[streamVideoId] = task
+        defer { clearInflight(key: streamVideoId) }
         return try await task.value
     }
 

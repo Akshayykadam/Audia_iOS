@@ -8,7 +8,7 @@ import SwiftUI
 
 /// Route destinations for detail view navigation.
 /// Used with NavigationStack + NavigationPath to push detail screens.
-enum DetailRoute: Hashable, Identifiable {
+enum DetailRoute: Hashable, Identifiable, Codable {
     var id: String {
         switch self {
         case .album(let browseId): return "album_\(browseId)"
@@ -78,7 +78,7 @@ struct DetailRouteDestinationView: View {
     }
 }
 
-enum AutoPlaylistRoute: Hashable {
+enum AutoPlaylistRoute: Hashable, Codable {
     case likedSongs
     case topSongs(limit: Int)
 }

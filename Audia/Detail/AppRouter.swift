@@ -13,11 +13,31 @@ import SwiftUI
 final class AppRouter: ObservableObject {
     static let shared = AppRouter()
 
-    @Published var homePath: [DetailRoute] = []
-    @Published var podcastsPath: [DetailRoute] = []
-    @Published var libraryPath: [DetailRoute] = []
-    @Published var searchPath: [DetailRoute] = []
-    @Published var selectedTabIndex = 0
+    private enum Keys {
+        static let selectedTab = "router.selectedTabIndex"
+        static let homePath = "router.homePath"
+        static let podcastsPath = "router.podcastsPath"
+        static let libraryPath = "router.libraryPath"
+        static let searchPath = "router.searchPath"
+    }
+
+    private let defaults = UserDefaults.standard
+
+    @Published var homePath: [DetailRoute] = [] {
+        didSet { savePath(homePath, forKey: Keys.homePath) }
+    }
+    @Published var podcastsPath: [DetailRoute] = [] {
+        didSet { savePath(podcastsPath, forKey: Keys.podcastsPath) }
+    }
+    @Published var libraryPath: [DetailRoute] = [] {
+        didSet { savePath(libraryPath, forKey: Keys.libraryPath) }
+    }
+    @Published var searchPath: [DetailRoute] = [] {
+        didSet { savePath(searchPath, forKey: Keys.searchPath) }
+    }
+    @Published var selectedTabIndex = 0 {
+        didSet { defaults.set(selectedTabIndex, forKey: Keys.selectedTab) }
+    }
     @Published var settingsTargetSection: String? = nil
     /// Preferred color scheme published by the active immersive detail screen so floating chrome (e.g. mini player) matches.
     @Published var activeDetailColorScheme: ColorScheme? = nil
@@ -26,6 +46,29 @@ final class AppRouter: ObservableObject {
     @Published private(set) var activeRoute: DetailRoute?
 
     @Published private(set) var playerExpandToken = 0
+
+    private init() {
+        guard !CommandLine.arguments.contains("-openSettings") else { return }
+        let savedTab = defaults.integer(forKey: Keys.selectedTab)
+        selectedTabIndex = (0...3).contains(savedTab) ? savedTab : 0
+        homePath = loadPath(forKey: Keys.homePath)
+        podcastsPath = loadPath(forKey: Keys.podcastsPath)
+        libraryPath = loadPath(forKey: Keys.libraryPath)
+        searchPath = loadPath(forKey: Keys.searchPath)
+    }
+
+    private func savePath(_ path: [DetailRoute], forKey key: String) {
+        guard let data = try? JSONEncoder().encode(path) else { return }
+        defaults.set(data, forKey: key)
+    }
+
+    private func loadPath(forKey key: String) -> [DetailRoute] {
+        guard let data = defaults.data(forKey: key),
+              let decoded = try? JSONDecoder().decode([DetailRoute].self, from: data) else {
+            return []
+        }
+        return decoded
+    }
 
     var isAtRootTab: Bool {
         activePathDepth == 0

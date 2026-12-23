@@ -20,6 +20,11 @@ final class PlaylistDetailViewModel: ObservableObject {
     let autoRoute: AutoPlaylistRoute?
     @Published var autoSongSort: LibrarySongSort = .recentlyAdded
     @Published var autoTopPeriod: TopPeriod = .allTime
+    private var counterpartTask: Task<Void, Never>?
+
+    deinit {
+        counterpartTask?.cancel()
+    }
 
     init(playlistId: String) {
         self.playlistId = playlistId
@@ -83,7 +88,8 @@ final class PlaylistDetailViewModel: ObservableObject {
                         artistName: song.artists.first?.name,
                         albumName: song.album,
                         duration: song.duration,
-                        thumbnailUrl: song.thumbnailUrl
+                        thumbnailUrl: song.thumbnailUrl,
+                        isVideo: SongCounterparts.isVideo(song)
                     )
                     try songEntity.save(db)
 
@@ -100,6 +106,7 @@ final class PlaylistDetailViewModel: ObservableObject {
 
             playlist = parsed
             isLoading = false
+            applyAudioCounterpartsIfNeeded()
         } catch {
             if (playlist?.songs.count ?? 0) > 0 {
                 isLoading = false
@@ -149,6 +156,7 @@ final class PlaylistDetailViewModel: ObservableObject {
                 songs: songItems
             )
             isLoading = false
+            applyAudioCounterpartsIfNeeded()
         } catch {
             self.error = error
             isLoading = false
@@ -213,9 +221,44 @@ final class PlaylistDetailViewModel: ObservableObject {
                 songs: songs
             )
             isLoading = false
+            applyAudioCounterpartsIfNeeded()
         } catch {
             self.error = error
             isLoading = false
+        }
+    }
+
+    private func applyAudioCounterpartsIfNeeded() {
+        counterpartTask?.cancel()
+        guard let songs = playlist?.songs, !songs.isEmpty else { return }
+        let hasVideos = songs.contains(where: SongCounterparts.isVideo)
+        guard hasVideos else { return }
+
+        counterpartTask = Task { [weak self] in
+            await SongCounterparts.shared.remember(songs)
+            guard SettingsStore.shared.audioOnlyMode else { return }
+            await SongCounterparts.shared.resolvePlaylist(songs) { [weak self] originalVideoId, counterpart in
+                guard let self, var current = self.playlist else { return }
+                var changed = false
+                for idx in current.songs.indices where current.songs[idx].videoId == originalVideoId {
+                    var replacement = counterpart
+                    if replacement.playlistId == nil {
+                        replacement.playlistId = current.songs[idx].playlistId
+                    }
+                    if replacement.likeStatus == nil {
+                        replacement.likeStatus = current.songs[idx].likeStatus
+                    }
+                    current.songs[idx] = replacement
+                    changed = true
+                }
+                if changed {
+                    let totalDuration = current.songs.reduce(0) { $0 + $1.duration }
+                    if totalDuration > 0 {
+                        current.duration = totalDuration
+                    }
+                    self.playlist = current
+                }
+            }
         }
     }
 }
