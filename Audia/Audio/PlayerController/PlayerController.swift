@@ -1489,6 +1489,16 @@ extension PlayerController {
         }
         if let image = np.thumbnailUIImage {
             nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            if let vid = np.videoId, !vid.isEmpty {
+                LockScreenAnimatedArtwork.apply(
+                    to: &nowPlayingInfo,
+                    trackID: vid,
+                    thumbnailVersion: np.thumbnailVersion,
+                    image: image
+                )
+            }
+            #endif
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo
         MPNowPlayingInfoCenter.default().playbackState = np.isPlaying ? .playing : .paused
@@ -1504,6 +1514,16 @@ extension PlayerController {
         let np = NowPlaying.shared
         if let image = np.thumbnailUIImage {
             nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            if let vid = np.videoId, !vid.isEmpty {
+                LockScreenAnimatedArtwork.apply(
+                    to: &nowPlayingInfo,
+                    trackID: vid,
+                    thumbnailVersion: np.thumbnailVersion,
+                    image: image
+                )
+            }
+            #endif
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo
         MPNowPlayingInfoCenter.default().playbackState = np.isPlaying ? .playing : .paused

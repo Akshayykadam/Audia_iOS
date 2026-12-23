@@ -19,6 +19,8 @@ final class AppRouter: ObservableObject {
     @Published var searchPath: [DetailRoute] = []
     @Published var selectedTabIndex = 0
     @Published var settingsTargetSection: String? = nil
+    /// Preferred color scheme published by the active immersive detail screen so floating chrome (e.g. mini player) matches.
+    @Published var activeDetailColorScheme: ColorScheme? = nil
 
     /// Last route opened from an overlay; ContentView listens to collapse the player.
     @Published private(set) var activeRoute: DetailRoute?
@@ -27,6 +29,24 @@ final class AppRouter: ObservableObject {
 
     var isAtRootTab: Bool {
         activePathDepth == 0
+    }
+
+    /// True when the top pushed screen renders its own album-art-colored ambient backdrop and bottom blur scrim.
+    var isImmersiveDetailActive: Bool {
+        let currentPath: [DetailRoute]
+        switch selectedTabIndex {
+        case 1: currentPath = searchPath
+        case 2: currentPath = podcastsPath
+        case 3: currentPath = libraryPath
+        default: currentPath = homePath
+        }
+        guard let last = currentPath.last else { return false }
+        switch last {
+        case .album, .artist, .playlist, .autoPlaylist:
+            return true
+        default:
+            return false
+        }
     }
 
     var isSettingsActive: Bool {

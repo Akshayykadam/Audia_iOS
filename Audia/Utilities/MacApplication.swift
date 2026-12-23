@@ -19,6 +19,7 @@ extension AppDelegate {
             ]),
             UIMenu(title: "", options: .displayInline, children: [
                 UIKeyCommand(title: "Show Player", action: #selector(showMacPlayer), input: "l", modifierFlags: [.command, .shift]),
+                UIKeyCommand(title: "Full Screen Player", action: #selector(toggleMacFullScreenPlayer), input: "f", modifierFlags: [.command, .shift]),
                 UIKeyCommand(title: "Toggle Lyrics", action: #selector(toggleMacLyrics), input: "y", modifierFlags: [.command, .shift]),
                 UIKeyCommand(title: "Toggle Queue", action: #selector(toggleMacQueue), input: "q", modifierFlags: [.command, .shift])
             ])
@@ -51,6 +52,7 @@ extension AppDelegate {
     @objc private func selectLibraryTab() { AppRouter.shared.selectedTabIndex = 3 }
     @objc private func navigateMacBack() { AppRouter.shared.popActiveRoute() }
     @objc private func showMacPlayer() { AppRouter.shared.expandPlayer() }
+    @objc private func toggleMacFullScreenPlayer() { NotificationCenter.default.post(name: .macToggleFullScreenPlayer, object: nil) }
     @objc private func toggleMacLyrics() { NotificationCenter.default.post(name: .macToggleLyrics, object: nil) }
     @objc private func toggleMacQueue() { NotificationCenter.default.post(name: .macToggleQueue, object: nil) }
     @objc private func toggleMacShuffle() { NotificationCenter.default.post(name: .macToggleShuffle, object: nil) }

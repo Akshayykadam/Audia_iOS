@@ -129,6 +129,10 @@ struct AsyncImageView: View {
         do {
             let image = try await ImagePipeline.shared.image(for: request)
             guard !Task.isCancelled else { return }
+            DetailArtworkPalette.recordLoadedImage(urlString: urlString, image: image)
+            if url.absoluteString != urlString {
+                DetailArtworkPalette.recordLoadedImage(urlString: url.absoluteString, image: image)
+            }
             loadedImage = image
         } catch {
             guard !Task.isCancelled else { return }

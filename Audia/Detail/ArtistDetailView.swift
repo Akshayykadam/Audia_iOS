@@ -267,22 +267,163 @@ struct ArtistDetailView: View {
     @StateObject private var viewModel: ArtistDetailViewModel
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @EnvironmentObject private var settings: SettingsStore
 
     @State private var barProgress: CGFloat = 0
     @State private var linkCopied = false
     @State private var linkResetTask: Task<Void, Never>?
+    @State private var artworkImage: UIImage?
+    @State private var palette: DetailArtworkPalette?
 
     private static let barFadeStart: CGFloat = 80
     private static let barFadeDistance: CGFloat = 120
 
+    private var useImmersiveChrome: Bool {
+        !PlatformCapabilities.usesDesktopLayout
+    }
+
+    private var heroArtworkUrl: String? {
+        guard let thumb = viewModel.artist?.thumbnailUrl, !thumb.isEmpty else { return nil }
+        return ArtworkURLs.sized(thumb, width: 1200, height: 1200) ?? thumb
+    }
+
     init(browseId: String) {
         self.browseId = browseId
         _viewModel = StateObject(wrappedValue: ArtistDetailViewModel(browseId: browseId))
+        let seeded = DetailArtworkPalette.cached(entityKey: "artist_\(browseId)")
+        _artworkImage = State(initialValue: seeded.image)
+        _palette = State(initialValue: seeded.palette)
     }
 
     var body: some View {
+        Group {
+            if useImmersiveChrome {
+                immersiveBody
+            } else {
+                standardBody
+            }
+        }
+        .task {
+            guard viewModel.isLoading else { return }
+            await viewModel.load()
+        }
+        .task(id: heroArtworkUrl) {
+            guard useImmersiveChrome, let urlString = heroArtworkUrl else { return }
+            let entityKey = "artist_\(browseId)"
+            let cached = DetailArtworkPalette.cached(urlString: urlString)
+            if let img = cached.image, let pal = cached.palette {
+                artworkImage = img
+                palette = pal
+                DetailArtworkPalette.store(entityKey: entityKey, urlString: urlString, image: img, palette: pal)
+                AppRouter.shared.activeDetailColorScheme = pal.preferredColorScheme
+                if img.size.width * img.scale < 800 {
+                    let hiRes = await DetailArtworkPalette.resolve(urlString: urlString)
+                    if let hiImg = hiRes.image {
+                        artworkImage = hiImg
+                        DetailArtworkPalette.store(entityKey: entityKey, urlString: urlString, image: hiImg, palette: pal)
+                    }
+                }
+                return
+            }
+            let resolved = await DetailArtworkPalette.resolve(urlString: urlString)
+            if let img = resolved.image, let pal = resolved.palette {
+                DetailArtworkPalette.store(entityKey: entityKey, urlString: urlString, image: img, palette: pal)
+                withAnimation(.easeInOut(duration: 0.32)) {
+                    artworkImage = img
+                    palette = pal
+                }
+                AppRouter.shared.activeDetailColorScheme = pal.preferredColorScheme
+            }
+        }
+        .onAppear {
+            if useImmersiveChrome, let pal = palette {
+                AppRouter.shared.activeDetailColorScheme = pal.preferredColorScheme
+            }
+        }
+        .onDisappear {
+            linkResetTask?.cancel()
+            if !AppRouter.shared.isImmersiveDetailActive {
+                AppRouter.shared.activeDetailColorScheme = nil
+            }
+        }
+    }
+
+    private var immersiveBody: some View {
+        let effectiveScheme = palette?.preferredColorScheme ?? colorScheme
+        return GeometryReader { screenGeo in
+            ZStack(alignment: .top) {
+                Group {
+                    if let palette {
+                        DetailAmbientBackgroundView(palette: palette, artworkImage: artworkImage)
+                    } else {
+                        AudiaTheme.background
+                    }
+                }
+                .ignoresSafeArea()
+                .zIndex(0)
+
+                if viewModel.artist != nil || artworkImage != nil {
+                    DetailFullBleedHeroView(
+                        artworkImage: artworkImage,
+                        artworkURL: heroArtworkUrl,
+                        palette: palette,
+                        safeAreaTop: screenGeo.safeAreaInsets.top,
+                        width: screenGeo.size.width,
+                        scrollProgress: barProgress
+                    )
+                    .ignoresSafeArea(edges: .top)
+                    .zIndex(1)
+                }
+
+                ScrollView {
+                    DetailStateContainer(
+                        isLoading: viewModel.isLoading,
+                        error: viewModel.error,
+                        data: viewModel.artist,
+                        noun: "artist",
+                        emptyIcon: "music.mic"
+                    ) { artist in
+                        artistContent(for: artist)
+                    }
+                }
+                .scrollDisabled(viewModel.isLoading || viewModel.error != nil || viewModel.artist == nil)
+                .miniPlayerTracksScroll()
+                .audiaOnScrollFadeProgress(start: Self.barFadeStart, distance: Self.barFadeDistance, steps: 40) { newProgress in
+                    if barProgress != newProgress {
+                        barProgress = newProgress
+                    }
+                }
+                .ignoresSafeArea(edges: .bottom)
+                .zIndex(2)
+
+                VStack(spacing: 0) {
+                    DetailTopBlurScrim(
+                        palette: palette,
+                        artworkImage: artworkImage,
+                        scrollProgress: barProgress,
+                        height: screenGeo.safeAreaInsets.top + 88
+                    )
+                    Spacer()
+                    DetailBottomBlurScrim(palette: palette)
+                }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .zIndex(3)
+
+                customTopBar
+                    .zIndex(4)
+            }
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .toolbarColorScheme(effectiveScheme, for: .navigationBar)
+        .preferredColorScheme(effectiveScheme)
+        .environment(\.colorScheme, effectiveScheme)
+        .background((palette?.secondary ?? AudiaTheme.background).ignoresSafeArea())
+    }
+
+    private var standardBody: some View {
         ZStack(alignment: .top) {
             ScrollView {
                 DetailStateContainer(
@@ -304,14 +445,9 @@ struct ArtistDetailView: View {
             }
             .mobileHeroSafeArea()
             .toolbar(.hidden, for: .navigationBar)
-            .task {
-                guard viewModel.isLoading else { return }
-                await viewModel.load()
-            }
 
             customTopBar
         }
-        .onDisappear { linkResetTask?.cancel() }
         .audiaScreenBackground()
     }
 
@@ -329,6 +465,7 @@ struct ArtistDetailView: View {
                     .padding(.horizontal, 16)
                     .frame(height: 40)
                     .audiaGlassCapsule(isInteractive: false)
+                    .scaleEffect(0.94 + 0.06 * barProgress)
                     .opacity(barProgress)
             }
 
@@ -339,7 +476,9 @@ struct ArtistDetailView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
         .background(alignment: .top) {
-            AudiaTopFadeScrim(height: 155, opacity: barProgress)
+            if !useImmersiveChrome {
+                AudiaTopFadeScrim(height: 155, opacity: barProgress)
+            }
         }
     }
 
@@ -501,48 +640,42 @@ struct ArtistDetailView: View {
     private static let iPadBannerHeight: CGFloat = 400
 
     private func headerBanner(for artist: ArtistDetailInfo, size: CGSize) -> some View {
-        ZStack(alignment: .bottomLeading) {
-            AudiaTheme.background
-
-            AsyncImageView(
-                url: ArtworkURLs.sized(artist.thumbnailUrl, width: 1200, height: 1200),
-                contentMode: .fill
-            )
-            .frame(width: size.width, height: size.height)
-            .clipped()
-            .mask(
-                LinearGradient(
-                    stops: [
-                        .init(color: .white, location: 0.0),
-                        .init(color: .white, location: 0.65),
-                        .init(color: .white.opacity(0.4), location: 0.88),
-                        .init(color: .clear, location: 1.0)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
+        let baseColor = useImmersiveChrome ? (palette?.primary ?? Color.black) : AudiaTheme.background
+        let isLight = useImmersiveChrome ? (palette?.isLight ?? (colorScheme == .light)) : (colorScheme == .light)
+        return ZStack(alignment: .bottomLeading) {
+            if !useImmersiveChrome {
+                AudiaTheme.background
+                AsyncImageView(
+                    url: ArtworkURLs.sized(artist.thumbnailUrl, width: 1200, height: 1200),
+                    contentMode: .fill
                 )
-            )
-
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0.0),
-                    .init(color: .clear, location: 0.35),
-                    .init(color: AudiaTheme.background.opacity(0.35), location: 0.60),
-                    .init(color: AudiaTheme.background.opacity(0.85), location: 0.88),
-                    .init(color: AudiaTheme.background, location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+                .frame(width: size.width, height: size.height)
+                .clipped()
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .white, location: 0.0),
+                            .init(color: .white, location: 0.65),
+                            .init(color: .white.opacity(0.4), location: 0.88),
+                            .init(color: .clear, location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+            } else {
+                Color.clear
+            }
 
             Text(artist.name)
                 .font(.satoshi(size: 46, weight: .bold))
                 .foregroundStyle(AudiaTheme.textPrimary)
                 .lineLimit(2)
                 .minimumScaleFactor(0.75)
-                .shadow(color: AudiaTheme.background.opacity(0.4), radius: 6, y: 2)
+                .shadow(color: (isLight ? Color.white : Color.black).opacity(0.45), radius: 12, y: 2)
+                .shadow(color: baseColor.opacity(0.55), radius: 6, y: 1)
                 .padding(.horizontal, horizontalSizeClass == .regular ? 32 : 20)
-                .padding(.bottom, 24)
+                .padding(.bottom, 18)
         }
     }
 
@@ -605,9 +738,13 @@ struct ArtistDetailView: View {
                     .buttonStyle(SongRowButtonStyle())
 
                     if index < songs.count - 1 {
-                        Divider()
-                            .opacity(PlatformCapabilities.usesDesktopLayout ? 0.35 : 1.0)
-                            .padding(.leading, PlatformCapabilities.usesDesktopLayout ? 62 : 72)
+                        if useImmersiveChrome {
+                            DetailAdaptiveDivider(palette: palette, leadingPadding: 72)
+                        } else {
+                            Divider()
+                                .opacity(PlatformCapabilities.usesDesktopLayout ? 0.35 : 1.0)
+                                .padding(.leading, PlatformCapabilities.usesDesktopLayout ? 62 : 72)
+                        }
                     }
                 }
             }
@@ -629,6 +766,9 @@ struct ArtistDetailView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .onAppear {
+                    DetailArtworkPalette.prime(entityKey: "album_\(album.browseId)", urlString: album.thumbnailUrl)
+                }
             }
         }
     }
@@ -647,6 +787,9 @@ struct ArtistDetailView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .onAppear {
+                    DetailArtworkPalette.prime(entityKey: "album_\(single.browseId)", urlString: single.thumbnailUrl)
+                }
             }
         }
     }
@@ -693,6 +836,9 @@ struct ArtistDetailView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .onAppear {
+                    DetailArtworkPalette.prime(entityKey: "playlist_\(playlist.id)", urlString: playlist.thumbnailUrl)
+                }
             }
         }
     }
@@ -714,6 +860,9 @@ struct ArtistDetailView: View {
                     .frame(width: 120)
                 }
                 .buttonStyle(.plain)
+                .onAppear {
+                    DetailArtworkPalette.prime(entityKey: "artist_\(related.browseId)", urlString: related.thumbnailUrl)
+                }
             }
         }
     }

@@ -405,21 +405,77 @@ struct PlaylistDetailView: View {
     @ObservedObject private var likeStore = LikeStore.shared
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var barProgress: CGFloat = 0
+    @State private var artworkImage: UIImage?
+    @State private var palette: DetailArtworkPalette?
     private static let barFadeStart: CGFloat = 160
     private static let barFadeDistance: CGFloat = 60
     private static let iPadBannerHeight: CGFloat = 400
 
+    private var useImmersiveChrome: Bool {
+        !PlatformCapabilities.usesDesktopLayout
+    }
+
+    private var paletteArtworkUrl: String? {
+        guard viewModel.autoRoute == nil, let playlist = viewModel.playlist else { return nil }
+        if let thumb = playlist.thumbnailUrl, !thumb.isEmpty {
+            return ArtworkURLs.sized(thumb, width: 1200, height: 1200) ?? thumb
+        }
+        if let first = playlist.songs.compactMap(\.thumbnailUrl).first(where: { !$0.isEmpty }) {
+            return ArtworkURLs.sized(first, width: 1200, height: 1200) ?? first
+        }
+        return nil
+    }
+
+    private var autoPlaylistPalette: DetailArtworkPalette? {
+        guard let autoRoute = viewModel.autoRoute else { return nil }
+        switch autoRoute {
+        case .likedSongs:
+            return DetailArtworkPalette.from(colors: [
+                Color(red: 0.72, green: 0.16, blue: 0.36),
+                Color(red: 0.22, green: 0.10, blue: 0.38)
+            ])
+        case .topSongs:
+            return DetailArtworkPalette.from(colors: [
+                Color(red: 0.16, green: 0.36, blue: 0.80),
+                Color(red: 0.12, green: 0.12, blue: 0.36)
+            ])
+        }
+    }
+
+    private var activePalette: DetailArtworkPalette? {
+        autoPlaylistPalette ?? palette
+    }
+
     init(playlistId: String) {
         self.playlistId = playlistId
         _viewModel = StateObject(wrappedValue: PlaylistDetailViewModel(playlistId: playlistId))
+        let seeded = DetailArtworkPalette.cached(entityKey: "playlist_\(playlistId)")
+        _artworkImage = State(initialValue: seeded.image)
+        _palette = State(initialValue: seeded.palette)
     }
 
     init(autoPlaylistRoute: AutoPlaylistRoute) {
         self.playlistId = ""
         _viewModel = StateObject(wrappedValue: PlaylistDetailViewModel(autoPlaylistRoute: autoPlaylistRoute))
+        let autoPal: DetailArtworkPalette = {
+            switch autoPlaylistRoute {
+            case .likedSongs:
+                return DetailArtworkPalette.from(colors: [
+                    Color(red: 0.72, green: 0.16, blue: 0.36),
+                    Color(red: 0.22, green: 0.10, blue: 0.38)
+                ])
+            case .topSongs:
+                return DetailArtworkPalette.from(colors: [
+                    Color(red: 0.16, green: 0.36, blue: 0.80),
+                    Color(red: 0.12, green: 0.12, blue: 0.36)
+                ])
+            }
+        }()
+        _palette = State(initialValue: autoPal)
     }
 
     var isEditable: Bool {
@@ -433,32 +489,12 @@ struct PlaylistDetailView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            ScrollView {
-                DetailStateContainer(
-                    isLoading: viewModel.isLoading,
-                    error: viewModel.error,
-                    data: viewModel.playlist,
-                    noun: "playlist",
-                    emptyIcon: "music.note.list"
-                ) { playlist in
-                    playlistContent(for: playlist)
-                }
+        Group {
+            if useImmersiveChrome {
+                immersiveBody
+            } else {
+                standardBody
             }
-            .refreshable {
-                await viewModel.load()
-            }
-            .scrollDisabled(viewModel.isLoading || viewModel.error != nil || viewModel.playlist == nil)
-            .miniPlayerTracksScroll()
-            .audiaOnScrollFadeProgress(start: Self.barFadeStart, distance: Self.barFadeDistance, steps: 40) { newProgress in
-                if barProgress != newProgress {
-                    barProgress = newProgress
-                }
-            }
-            .mobileHeroSafeArea()
-            .toolbar(.hidden, for: .navigationBar)
-
-            customTopBar
         }
         .sheet(isPresented: $showAddSongs) {
             AddSongToPlaylistView(playlistId: playlistId) {
@@ -478,6 +514,34 @@ struct PlaylistDetailView: View {
                 await fetchEntity()
             }
         }
+        .task(id: paletteArtworkUrl) {
+            guard useImmersiveChrome, let urlString = paletteArtworkUrl else { return }
+            let entityKey = "playlist_\(playlistId)"
+            let cached = DetailArtworkPalette.cached(urlString: urlString)
+            if let img = cached.image, let pal = cached.palette {
+                artworkImage = img
+                palette = pal
+                DetailArtworkPalette.store(entityKey: entityKey, urlString: urlString, image: img, palette: pal)
+                AppRouter.shared.activeDetailColorScheme = pal.preferredColorScheme
+                if img.size.width * img.scale < 800 {
+                    let hiRes = await DetailArtworkPalette.resolve(urlString: urlString)
+                    if let hiImg = hiRes.image {
+                        artworkImage = hiImg
+                        DetailArtworkPalette.store(entityKey: entityKey, urlString: urlString, image: hiImg, palette: pal)
+                    }
+                }
+                return
+            }
+            let resolved = await DetailArtworkPalette.resolve(urlString: urlString)
+            if let img = resolved.image, let pal = resolved.palette {
+                DetailArtworkPalette.store(entityKey: entityKey, urlString: urlString, image: img, palette: pal)
+                withAnimation(.easeInOut(duration: 0.32)) {
+                    artworkImage = img
+                    palette = pal
+                }
+                AppRouter.shared.activeDetailColorScheme = pal.preferredColorScheme
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .libraryPlaylistsUpdated)) { notification in
             if let updatedId = notification.object as? String, updatedId != playlistId {
                 return
@@ -488,8 +552,16 @@ struct PlaylistDetailView: View {
             }
         }
         .onAppear {
+            if useImmersiveChrome, let pal = activePalette {
+                AppRouter.shared.activeDetailColorScheme = pal.preferredColorScheme
+            }
             if viewModel.autoRoute == .likedSongs {
                 Task { await viewModel.load(silent: true) }
+            }
+        }
+        .onDisappear {
+            if !AppRouter.shared.isImmersiveDetailActive {
+                AppRouter.shared.activeDetailColorScheme = nil
             }
         }
         .onChange(of: likeStore.liked) { _ in
@@ -539,6 +611,116 @@ struct PlaylistDetailView: View {
                 await viewModel.load(silent: true)
             }
         }
+    }
+
+    private var immersiveBody: some View {
+        let effectivePalette = activePalette
+        let effectiveScheme = effectivePalette?.preferredColorScheme ?? colorScheme
+        return GeometryReader { screenGeo in
+            ZStack(alignment: .top) {
+                Group {
+                    if let effectivePalette {
+                        DetailAmbientBackgroundView(palette: effectivePalette, artworkImage: artworkImage)
+                    } else {
+                        AudiaTheme.background
+                    }
+                }
+                .ignoresSafeArea()
+                .zIndex(0)
+
+                if viewModel.playlist != nil || artworkImage != nil {
+                    DetailFullBleedHeroView(
+                        artworkImage: artworkImage,
+                        artworkURL: paletteArtworkUrl,
+                        palette: effectivePalette,
+                        safeAreaTop: screenGeo.safeAreaInsets.top,
+                        width: screenGeo.size.width,
+                        scrollProgress: barProgress,
+                        customContent: (viewModel.autoRoute != nil && viewModel.playlist != nil)
+                            ? AnyView(bannerArtwork(for: viewModel.playlist!, size: CGSize(width: screenGeo.size.width, height: screenGeo.size.width * 1.16 + screenGeo.safeAreaInsets.top * 0.55)))
+                            : nil
+                    )
+                    .ignoresSafeArea(edges: .top)
+                    .zIndex(1)
+                }
+
+                ScrollView {
+                    DetailStateContainer(
+                        isLoading: viewModel.isLoading,
+                        error: viewModel.error,
+                        data: viewModel.playlist,
+                        noun: "playlist",
+                        emptyIcon: "music.note.list"
+                    ) { playlist in
+                        playlistContent(for: playlist)
+                    }
+                }
+                .refreshable {
+                    await viewModel.load()
+                }
+                .scrollDisabled(viewModel.isLoading || viewModel.error != nil || viewModel.playlist == nil)
+                .miniPlayerTracksScroll()
+                .audiaOnScrollFadeProgress(start: Self.barFadeStart, distance: Self.barFadeDistance, steps: 40) { newProgress in
+                    if barProgress != newProgress {
+                        barProgress = newProgress
+                    }
+                }
+                .ignoresSafeArea(edges: .bottom)
+                .zIndex(2)
+
+                VStack(spacing: 0) {
+                    DetailTopBlurScrim(
+                        palette: effectivePalette,
+                        artworkImage: artworkImage,
+                        scrollProgress: barProgress,
+                        height: screenGeo.safeAreaInsets.top + 88
+                    )
+                    Spacer()
+                    DetailBottomBlurScrim(palette: effectivePalette)
+                }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .zIndex(3)
+
+                customTopBar
+                    .zIndex(4)
+            }
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .toolbarColorScheme(effectiveScheme, for: .navigationBar)
+        .preferredColorScheme(effectiveScheme)
+        .environment(\.colorScheme, effectiveScheme)
+        .background((effectivePalette?.secondary ?? AudiaTheme.background).ignoresSafeArea())
+    }
+
+    private var standardBody: some View {
+        ZStack(alignment: .top) {
+            ScrollView {
+                DetailStateContainer(
+                    isLoading: viewModel.isLoading,
+                    error: viewModel.error,
+                    data: viewModel.playlist,
+                    noun: "playlist",
+                    emptyIcon: "music.note.list"
+                ) { playlist in
+                    playlistContent(for: playlist)
+                }
+            }
+            .refreshable {
+                await viewModel.load()
+            }
+            .scrollDisabled(viewModel.isLoading || viewModel.error != nil || viewModel.playlist == nil)
+            .miniPlayerTracksScroll()
+            .audiaOnScrollFadeProgress(start: Self.barFadeStart, distance: Self.barFadeDistance, steps: 40) { newProgress in
+                if barProgress != newProgress {
+                    barProgress = newProgress
+                }
+            }
+            .mobileHeroSafeArea()
+            .toolbar(.hidden, for: .navigationBar)
+
+            customTopBar
+        }
         .audiaScreenBackground()
     }
 
@@ -556,6 +738,7 @@ struct PlaylistDetailView: View {
                     .padding(.horizontal, 16)
                     .frame(height: 40)
                     .audiaGlassCapsule(isInteractive: false)
+                    .scaleEffect(0.94 + 0.06 * barProgress)
                     .opacity(barProgress)
             }
 
@@ -566,7 +749,9 @@ struct PlaylistDetailView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
         .background(alignment: .top) {
-            AudiaTopFadeScrim(height: 155, opacity: barProgress)
+            if !useImmersiveChrome {
+                AudiaTopFadeScrim(height: 155, opacity: barProgress)
+            }
         }
     }
 
@@ -742,6 +927,8 @@ struct PlaylistDetailView: View {
                     PlaybackControlsView(
                         compactPlay: viewModel.autoRoute != nil,
                         horizontalPadding: 0,
+                        playFill: useImmersiveChrome ? activePalette?.primaryButtonFill : nil,
+                        playForeground: useImmersiveChrome ? activePalette?.primaryButtonForeground : nil,
                         onPlay: { playAll(playlist) },
                         onShuffle: { shufflePlay(playlist) },
                         secondaryActions: secondaryActionsView(for: playlist)
@@ -814,36 +1001,30 @@ struct PlaylistDetailView: View {
     }
 
     private func headerBanner(for playlist: PlaylistDetailInfo, size: CGSize) -> some View {
-        ZStack(alignment: .bottomLeading) {
-            AudiaTheme.background
-
-            bannerArtwork(for: playlist, size: size)
-                .frame(width: size.width, height: size.height)
-                .clipped()
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .white, location: 0.0),
-                            .init(color: .white, location: 0.65),
-                            .init(color: .white.opacity(0.4), location: 0.88),
-                            .init(color: .clear, location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
+        let baseColor = useImmersiveChrome ? (activePalette?.primary ?? Color.black) : AudiaTheme.background
+        let isLight = useImmersiveChrome ? (activePalette?.isLight ?? (colorScheme == .light)) : (colorScheme == .light)
+        return ZStack(alignment: .bottomLeading) {
+            if !useImmersiveChrome {
+                AudiaTheme.background
+                bannerArtwork(for: playlist, size: size)
+                    .frame(width: size.width, height: size.height)
+                    .clipped()
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .white, location: 0.0),
+                                .init(color: .white, location: 0.65),
+                                .init(color: .white.opacity(0.4), location: 0.88),
+                                .init(color: .clear, location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
                     )
-                )
-
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0.0),
-                    .init(color: .clear, location: 0.35),
-                    .init(color: AudiaTheme.background.opacity(0.35), location: 0.60),
-                    .init(color: AudiaTheme.background.opacity(0.85), location: 0.88),
-                    .init(color: AudiaTheme.background, location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            } else {
+                // Soft vignette behind the title ONLY — zero solid rectangle, zero seam!
+                Color.clear
+            }
 
             VStack(alignment: .leading, spacing: 6) {
                 Text(playlist.title)
@@ -851,10 +1032,11 @@ struct PlaylistDetailView: View {
                     .foregroundStyle(AudiaTheme.textPrimary)
                     .lineLimit(2)
                     .minimumScaleFactor(0.75)
-                    .shadow(color: AudiaTheme.background.opacity(0.4), radius: 6, y: 2)
+                    .shadow(color: (isLight ? Color.white : Color.black).opacity(0.45), radius: 12, y: 2)
+                    .shadow(color: baseColor.opacity(0.55), radius: 6, y: 1)
             }
             .padding(.horizontal, horizontalSizeClass == .regular ? 32 : DesignTokens.screenHPadding)
-            .padding(.bottom, 20)
+            .padding(.bottom, 16)
         }
     }
 
@@ -1001,8 +1183,12 @@ struct PlaylistDetailView: View {
                 )
 
                 if index < playlist.songs.count - 1 {
-                    Divider()
-                        .padding(.leading, 84)
+                    if useImmersiveChrome {
+                        DetailAdaptiveDivider(palette: activePalette, leadingPadding: 84)
+                    } else {
+                        Divider()
+                            .padding(.leading, 84)
+                    }
                 }
             }
         }

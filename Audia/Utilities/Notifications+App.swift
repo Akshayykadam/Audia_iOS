@@ -16,4 +16,5 @@ extension Notification.Name {
     static let macToggleQueue = Notification.Name("macToggleQueue")
     static let macToggleShuffle = Notification.Name("macToggleShuffle")
     static let macCycleRepeat = Notification.Name("macCycleRepeat")
+    static let macToggleFullScreenPlayer = Notification.Name("macToggleFullScreenPlayer")
 }

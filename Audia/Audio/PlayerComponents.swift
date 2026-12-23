@@ -78,7 +78,7 @@ struct NowPlayingPaneBackground: View {
 }
 
 @available(iOS 18.0, *)
-private struct DesktopAmbientMesh: View {
+struct DesktopAmbientMesh: View {
     let colors: [Color]
     let isLight: Bool
 

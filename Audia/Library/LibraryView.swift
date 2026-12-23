@@ -205,6 +205,9 @@ struct LibraryView: View {
                             .audiaGlassCard(cornerRadius: 16, isInteractive: true)
                         }
                         .buttonStyle(.plain)
+                        .onAppear {
+                            DetailArtworkPalette.prime(entityKey: "playlist_\(playlist.id)", urlString: playlist.thumbnailUrl)
+                        }
                         .contextMenu {
                             Button { togglePinned(playlist.id) } label: {
                                 Label("Unpin", systemImage: "pin.slash")
@@ -227,6 +230,9 @@ struct LibraryView: View {
                             .audiaGlassCard(cornerRadius: 16, isInteractive: true)
                         }
                         .buttonStyle(.plain)
+                        .onAppear {
+                            DetailArtworkPalette.prime(entityKey: "album_\(album.id)", urlString: album.thumbnailUrl)
+                        }
                         .contextMenu {
                             Button { togglePinned(album.id) } label: {
                                 Label("Unpin", systemImage: "pin.slash")
@@ -441,6 +447,9 @@ struct LibraryView: View {
 
             playlistMenu(playlist: playlist)
         }
+        .onAppear {
+            DetailArtworkPalette.prime(entityKey: "playlist_\(playlist.id)", urlString: playlist.thumbnailUrl)
+        }
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
         .contextMenu {
@@ -605,6 +614,9 @@ struct LibraryView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .onAppear {
+                    DetailArtworkPalette.prime(entityKey: "playlist_\(playlist.id)", urlString: playlist.thumbnailUrl)
+                }
                 .contextMenu {
                     if playlist.isEditable {
                         Button(role: .destructive) {
@@ -630,6 +642,9 @@ struct LibraryView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .onAppear {
+                    DetailArtworkPalette.prime(entityKey: "artist_\(artist.id)", urlString: artist.thumbnailUrl)
+                }
             }
         }
     }
@@ -647,6 +662,9 @@ struct LibraryView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .onAppear {
+                    DetailArtworkPalette.prime(entityKey: "album_\(album.id)", urlString: album.thumbnailUrl)
+                }
             }
         }
     }

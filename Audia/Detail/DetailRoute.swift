@@ -97,10 +97,19 @@ enum YTItemRouter {
         case .episode(let e):
             playSong(e.toSongItem())
         case .album(let a):
+            if let pal = DetailArtworkPalette.prime(entityKey: "album_\(a.browseId)", urlString: a.thumbnailUrl) {
+                AppRouter.shared.activeDetailColorScheme = pal.preferredColorScheme
+            }
             appendRoute(.album(browseId: a.browseId))
         case .artist(let a):
+            if let pal = DetailArtworkPalette.prime(entityKey: "artist_\(a.browseId)", urlString: a.thumbnailUrl) {
+                AppRouter.shared.activeDetailColorScheme = pal.preferredColorScheme
+            }
             appendRoute(.artist(browseId: a.browseId))
         case .playlist(let p):
+            if let pal = DetailArtworkPalette.prime(entityKey: "playlist_\(p.id)", urlString: p.thumbnailUrl) {
+                AppRouter.shared.activeDetailColorScheme = pal.preferredColorScheme
+            }
             appendRoute(.playlist(playlistId: p.id))
         case .podcast(let p):
             appendRoute(.podcast(browseId: p.browseId))

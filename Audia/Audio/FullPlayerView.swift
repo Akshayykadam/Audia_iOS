@@ -277,6 +277,11 @@ struct FullPlayerView: View {
                     ) {
                         showLyrics.toggle()
                     }
+                    if PlatformCapabilities.usesDesktopLayout {
+                        NowPlayingPaneButton(title: "Full Screen", icon: "arrow.up.left.and.arrow.down.right") {
+                            NotificationCenter.default.post(name: .macToggleFullScreenPlayer, object: nil)
+                        }
+                    }
                     NowPlayingPaneButton(title: "Share", icon: "square.and.arrow.up") {
                         showShareSheet = true
                     }
@@ -323,6 +328,9 @@ struct FullPlayerView: View {
                         }
                     }
                     NowPlayingPaneButton(title: "Lyrics", icon: "quote.bubble") { showLyrics = true }
+                    NowPlayingPaneButton(title: "Full Screen", icon: "arrow.up.left.and.arrow.down.right") {
+                        NotificationCenter.default.post(name: .macToggleFullScreenPlayer, object: nil)
+                    }
                     NowPlayingPaneButton(title: "More options", icon: "ellipsis") { showSongMenu = true }
                 }
                 ScrollView {

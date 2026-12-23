@@ -15,6 +15,7 @@ struct ContentView: View {
     @ObservedObject private var storyShareRouter = StoryShareRouter.shared
     #if targetEnvironment(macCatalyst)
     @ObservedObject private var macUpdater = MacAppUpdater.shared
+    @State private var isMacFullScreenPlayer = false
     #endif
     @State private var selectedTab = 0
     @State private var visitedTabs: Set<Int> = [0]
@@ -146,7 +147,7 @@ struct ContentView: View {
                             )
                         }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: PlatformCapabilities.usesDesktopLayout ? 22 : 0, style: .continuous))
+                    .modifier(DesktopContentClipModifier(enabled: PlatformCapabilities.usesDesktopLayout))
                     .overlay {
                         if PlatformCapabilities.usesDesktopLayout {
                             RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -245,6 +246,23 @@ struct ContentView: View {
                     withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
                         isPlayerPaneVisible = true
                     }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .macToggleFullScreenPlayer)) { _ in
+                guard nowPlaying.isBarPresented else { return }
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.88)) {
+                    isMacFullScreenPlayer.toggle()
+                }
+            }
+            .overlay {
+                if isMacFullScreenPlayer {
+                    MacFullScreenPlayerView {
+                        withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
+                            isMacFullScreenPlayer = false
+                        }
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    .zIndex(100)
                 }
             }
             #endif
@@ -376,15 +394,21 @@ struct ContentView: View {
             let scrimHeight: CGFloat = hasMiniPlayer && showsTabBar ? 150 : 115
 
             ZStack(alignment: .bottom) {
-                AudiaBottomFadeScrim(height: scrimHeight)
-                    .animation(.spring(response: 0.35, dampingFraction: 0.85), value: scrimHeight)
+                if !router.isImmersiveDetailActive {
+                    AudiaBottomFadeScrim(height: scrimHeight)
+                        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: scrimHeight)
+                }
 
                 VStack(spacing: 8) {
                     if shouldShowPodcastMiniPlayer {
                         PodcastMiniPlayerBar { openPlayer(podcast: true, inPane: inPane) }
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else if nowPlaying.isBarPresented {
-                        MiniPlayerBarView(overrideColorScheme: colorScheme) {
+                        MiniPlayerBarView(
+                            overrideColorScheme: router.isImmersiveDetailActive
+                                ? (router.activeDetailColorScheme ?? .dark)
+                                : colorScheme
+                        ) {
                             openPlayer(podcast: false, inPane: inPane)
                         }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -1036,4 +1060,17 @@ struct AudiaSolidTabBar: View {
 
 #Preview {
     ContentView()
+}
+
+private struct DesktopContentClipModifier: ViewModifier {
+    let enabled: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        } else {
+            content
+        }
+    }
 }

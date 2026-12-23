@@ -251,15 +251,175 @@ struct AlbumDetailView: View {
     @StateObject private var viewModel: AlbumDetailViewModel
     @State private var pendingRoute: DetailRoute?
     @State private var showMoreSheet = false
+    @State private var barProgress: CGFloat = 0
+    @State private var artworkImage: UIImage?
+    @State private var palette: DetailArtworkPalette?
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    private static let barFadeStart: CGFloat = 150
+    private static let barFadeDistance: CGFloat = 70
 
     init(browseId: String) {
         self.browseId = browseId
         _viewModel = StateObject(wrappedValue: AlbumDetailViewModel(browseId: browseId))
+        let seeded = DetailArtworkPalette.cached(entityKey: "album_\(browseId)")
+        _artworkImage = State(initialValue: seeded.image)
+        _palette = State(initialValue: seeded.palette)
+    }
+
+    private var useImmersiveChrome: Bool {
+        !PlatformCapabilities.usesDesktopLayout
+    }
+
+    private var heroArtworkUrl: String? {
+        guard let thumb = viewModel.album?.thumbnailUrl, !thumb.isEmpty else { return nil }
+        return ArtworkURLs.sized(thumb, width: 1200, height: 1200) ?? thumb
     }
 
     var body: some View {
+        Group {
+            if useImmersiveChrome {
+                immersiveBody
+            } else {
+                desktopBody
+            }
+        }
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .navigationBar)
+        .sheet(isPresented: Binding(
+            get: { useImmersiveChrome && showMoreSheet },
+            set: { showMoreSheet = $0 }
+        )) {
+            if let album = viewModel.album {
+                AlbumMoreSheet(
+                    album: album,
+                    isSaved: viewModel.isSaved,
+                    onToggleSave: { Task { await viewModel.toggleSave() } }
+                )
+            }
+        }
+        .task {
+            guard viewModel.isLoading else { return }
+            await viewModel.load()
+        }
+        .task(id: heroArtworkUrl) {
+            guard useImmersiveChrome, let urlString = heroArtworkUrl else { return }
+            let entityKey = "album_\(browseId)"
+            let cached = DetailArtworkPalette.cached(urlString: urlString)
+            if let img = cached.image, let pal = cached.palette {
+                artworkImage = img
+                palette = pal
+                DetailArtworkPalette.store(entityKey: entityKey, urlString: urlString, image: img, palette: pal)
+                AppRouter.shared.activeDetailColorScheme = pal.preferredColorScheme
+                // If cached image was a small card rung, quietly upgrade to 1200px in background
+                if img.size.width * img.scale < 800 {
+                    let hiRes = await DetailArtworkPalette.resolve(urlString: urlString)
+                    if let hiImg = hiRes.image {
+                        artworkImage = hiImg
+                        DetailArtworkPalette.store(entityKey: entityKey, urlString: urlString, image: hiImg, palette: pal)
+                    }
+                }
+                return
+            }
+            let resolved = await DetailArtworkPalette.resolve(urlString: urlString)
+            if let img = resolved.image, let pal = resolved.palette {
+                DetailArtworkPalette.store(entityKey: entityKey, urlString: urlString, image: img, palette: pal)
+                withAnimation(.easeInOut(duration: 0.32)) {
+                    artworkImage = img
+                    palette = pal
+                }
+                AppRouter.shared.activeDetailColorScheme = pal.preferredColorScheme
+            }
+        }
+        .onAppear {
+            if useImmersiveChrome, let pal = palette {
+                AppRouter.shared.activeDetailColorScheme = pal.preferredColorScheme
+            }
+        }
+        .onDisappear {
+            if !AppRouter.shared.isImmersiveDetailActive {
+                AppRouter.shared.activeDetailColorScheme = nil
+            }
+        }
+        .detailRouteSheet(item: $pendingRoute)
+    }
+
+    private var immersiveBody: some View {
+        let effectiveScheme = palette?.preferredColorScheme ?? colorScheme
+        return GeometryReader { screenGeo in
+            ZStack(alignment: .top) {
+                Group {
+                    if let palette {
+                        DetailAmbientBackgroundView(palette: palette, artworkImage: artworkImage)
+                    } else {
+                        AudiaTheme.background
+                    }
+                }
+                .ignoresSafeArea()
+                .zIndex(0)
+
+                if viewModel.album != nil || artworkImage != nil {
+                    DetailFullBleedHeroView(
+                        artworkImage: artworkImage,
+                        artworkURL: heroArtworkUrl,
+                        palette: palette,
+                        safeAreaTop: screenGeo.safeAreaInsets.top,
+                        width: screenGeo.size.width,
+                        scrollProgress: barProgress
+                    )
+                    .ignoresSafeArea(edges: .top)
+                    .zIndex(1)
+                }
+
+                ScrollView {
+                    DetailStateContainer(
+                        isLoading: viewModel.isLoading,
+                        error: viewModel.error,
+                        data: viewModel.album,
+                        noun: "album",
+                        emptyIcon: "music.note"
+                    ) { album in
+                        albumContent(for: album)
+                    }
+                }
+                .scrollDisabled(viewModel.isLoading || viewModel.error != nil || viewModel.album == nil)
+                .miniPlayerTracksScroll()
+                .audiaOnScrollFadeProgress(start: Self.barFadeStart, distance: Self.barFadeDistance, steps: 40) { newProgress in
+                    if barProgress != newProgress {
+                        barProgress = newProgress
+                    }
+                }
+                .ignoresSafeArea(edges: .bottom)
+                .zIndex(2)
+
+                VStack(spacing: 0) {
+                    DetailTopBlurScrim(
+                        palette: palette,
+                        artworkImage: artworkImage,
+                        scrollProgress: barProgress,
+                        height: screenGeo.safeAreaInsets.top + 88
+                    )
+                    Spacer()
+                    DetailBottomBlurScrim(palette: palette)
+                }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .zIndex(3)
+
+                mobileTopBar
+                    .zIndex(4)
+            }
+        }
+        .toolbarColorScheme(effectiveScheme, for: .navigationBar)
+        .preferredColorScheme(effectiveScheme)
+        .environment(\.colorScheme, effectiveScheme)
+        .background((palette?.secondary ?? AudiaTheme.background).ignoresSafeArea())
+    }
+
+    private var desktopBody: some View {
         ZStack(alignment: .top) {
             ScrollView {
                 DetailStateContainer(
@@ -275,104 +435,115 @@ struct AlbumDetailView: View {
             .scrollDisabled(viewModel.isLoading || viewModel.error != nil || viewModel.album == nil)
             .miniPlayerTracksScroll()
 
-            if PlatformCapabilities.usesDesktopLayout {
-                HStack {
-                    Button { dismiss() } label: {
-                        Image(systemName: "chevron.left")
+            HStack {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.satoshi(size: 13, weight: .semibold))
+                        .foregroundStyle(AudiaTheme.textPrimary)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Circle())
+                        .audiaGlassCircle()
+                }
+                .buttonStyle(BouncyScaleButtonStyle(scale: 0.90))
+                .accessibilityLabel("Back")
+
+                Spacer()
+
+                if let album = viewModel.album {
+                    Menu {
+                        Button {
+                            Task { await viewModel.toggleSave() }
+                        } label: {
+                            Label(viewModel.isSaved ? "Saved" : "Save to Library", systemImage: viewModel.isSaved ? "bookmark.fill" : "bookmark")
+                        }
+
+                        Button {
+                            let np = NowPlaying.shared
+                            np.queueSongs.append(contentsOf: album.songs)
+                            np.persistQueueState()
+                        } label: {
+                            Label("Add to Queue", systemImage: "list.bullet")
+                        }
+
+                        Button {
+                            for song in album.songs {
+                                Task { await DownloadManager.shared.download(song: song) }
+                            }
+                        } label: {
+                            Label("Download", systemImage: "arrow.down.circle")
+                        }
+
+                        Divider()
+
+                        Button {
+                            let shareItem: Any = URL.albumShareURL(id: album.browseId) ?? "\(album.title) — \(album.artists.map(\.name).joined(separator: ", "))"
+                            presentShareSheet(items: [shareItem])
+                        } label: {
+                            Label("Share", systemImage: "square.and.arrow.up")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
                             .font(.satoshi(size: 13, weight: .semibold))
                             .foregroundStyle(AudiaTheme.textPrimary)
                             .frame(width: 30, height: 30)
                             .contentShape(Circle())
                             .audiaGlassCircle()
                     }
-                    .buttonStyle(BouncyScaleButtonStyle(scale: 0.90))
-                    .accessibilityLabel("Back")
-
-                    Spacer()
-
-                    if let album = viewModel.album {
-                        Menu {
-                            Button {
-                                Task { await viewModel.toggleSave() }
-                            } label: {
-                                Label(viewModel.isSaved ? "Saved" : "Save to Library", systemImage: viewModel.isSaved ? "bookmark.fill" : "bookmark")
-                            }
-
-                            Button {
-                                let np = NowPlaying.shared
-                                np.queueSongs.append(contentsOf: album.songs)
-                                np.persistQueueState()
-                            } label: {
-                                Label("Add to Queue", systemImage: "list.bullet")
-                            }
-
-                            Button {
-                                for song in album.songs {
-                                    Task { await DownloadManager.shared.download(song: song) }
-                                }
-                            } label: {
-                                Label("Download", systemImage: "arrow.down.circle")
-                            }
-
-                            Divider()
-
-                            Button {
-                                let shareItem: Any = URL.albumShareURL(id: album.browseId) ?? "\(album.title) — \(album.artists.map(\.name).joined(separator: ", "))"
-                                presentShareSheet(items: [shareItem])
-                            } label: {
-                                Label("Share", systemImage: "square.and.arrow.up")
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .font(.satoshi(size: 13, weight: .semibold))
-                                .foregroundStyle(AudiaTheme.textPrimary)
-                                .frame(width: 30, height: 30)
-                                .contentShape(Circle())
-                                .audiaGlassCircle()
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("More options")
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 12)
-            }
-        }
-        .navigationTitle(PlatformCapabilities.usesDesktopLayout ? "" : (viewModel.album?.title ?? ""))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(PlatformCapabilities.usesDesktopLayout ? .hidden : .visible, for: .navigationBar)
-        .toolbar {
-            if !PlatformCapabilities.usesDesktopLayout {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: { showMoreSheet = true }) {
-                        Image(systemName: "ellipsis")
-                            .font(.satoshi(size: 16, weight: .semibold))
-                            .foregroundStyle(AudiaTheme.textPrimary)
-                            .frame(width: 32, height: 32)
-                    }
                     .buttonStyle(.plain)
                     .accessibilityLabel("More options")
                 }
             }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
         }
-        .sheet(isPresented: Binding(
-            get: { !PlatformCapabilities.usesDesktopLayout && showMoreSheet },
-            set: { showMoreSheet = $0 }
-        )) {
-            if let album = viewModel.album {
-                AlbumMoreSheet(
-                    album: album,
-                    isSaved: viewModel.isSaved,
-                    onToggleSave: { Task { await viewModel.toggleSave() } }
-                )
+        .background(AudiaTheme.background)
+    }
+
+    private var mobileTopBar: some View {
+        HStack(spacing: 8) {
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.left")
+                    .font(.satoshi(size: 16, weight: .semibold))
+                    .foregroundStyle(AudiaTheme.textPrimary)
+                    .frame(width: 40, height: 40)
+                    .audiaGlassCircle(isActive: false)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(BouncyScaleButtonStyle(scale: 0.92))
+            .accessibilityLabel("Back")
+
+            Spacer(minLength: 0)
+
+            if let album = viewModel.album {
+                Text(album.title)
+                    .font(.satoshi(.headline))
+                    .foregroundStyle(AudiaTheme.textPrimary)
+                    .lineLimit(1)
+                    .padding(.horizontal, 16)
+                    .frame(height: 40)
+                    .audiaGlassCapsule(isInteractive: false)
+                    .scaleEffect(0.94 + 0.06 * barProgress)
+                    .opacity(barProgress)
+            }
+
+            Spacer(minLength: 0)
+
+            Button { showMoreSheet = true } label: {
+                Image(systemName: "ellipsis")
+                    .font(.satoshi(size: 16, weight: .semibold))
+                    .foregroundStyle(AudiaTheme.textPrimary)
+                    .frame(width: 40, height: 40)
+                    .audiaGlassCircle(isActive: false)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(BouncyScaleButtonStyle(scale: 0.92))
+            .accessibilityLabel("More options")
+            .disabled(viewModel.album == nil)
         }
-        .task {
-            guard viewModel.isLoading else { return }
-            await viewModel.load()
-        }
-        .detailRouteSheet(item: $pendingRoute)
-        .audiaScreenBackground()
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
     }
 
     @ViewBuilder
@@ -397,48 +568,67 @@ struct AlbumDetailView: View {
 
     @ViewBuilder
     private func header(for album: AlbumDetailInfo) -> some View {
-        VStack(spacing: 12) {
-            if PlatformCapabilities.usesDesktopLayout {
+        if PlatformCapabilities.usesDesktopLayout {
+            VStack(spacing: 12) {
                 DesktopCollectionHeader(title: album.title, kind: "ALBUM", topPadding: 66) {
                     AsyncImageView(url: album.thumbnailUrl).scaledToFill()
                 }
-            } else {
-            // Album artwork
-            HeroArtworkView(url: album.thumbnailUrl)
-
-            // Album title
-            Text(album.title)
-                .font(.satoshi(.title2))
-                .fontWeight(.bold)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
-
+                albumMetaAndControls(for: album, horizontalPadding: 16, centered: true)
             }
+            .padding(.vertical, 16)
+        } else {
+            let baseColor = palette?.primary ?? Color.black
+            let isLight = palette?.isLight ?? (colorScheme == .light)
+            VStack(spacing: 12) {
+                ZStack(alignment: .bottomLeading) {
+                    Color.clear
 
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(album.title)
+                            .font(.satoshi(size: 34, weight: .bold))
+                            .foregroundStyle(AudiaTheme.textPrimary)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.75)
+                            .shadow(color: (isLight ? Color.white : Color.black).opacity(0.45), radius: 12, y: 2)
+                            .shadow(color: baseColor.opacity(0.55), radius: 6, y: 1)
+                    }
+                    .padding(.horizontal, DesignTokens.screenHPadding)
+                    .padding(.bottom, 12)
+                }
+                .aspectRatio(1, contentMode: .fit)
+
+                albumMetaAndControls(for: album, horizontalPadding: DesignTokens.screenHPadding, centered: false)
+                    .padding(.bottom, 8)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func albumMetaAndControls(for album: AlbumDetailInfo, horizontalPadding: CGFloat, centered: Bool) -> some View {
+        VStack(alignment: centered ? .center : .leading, spacing: 10) {
             // Clickable artist names
             if !album.artists.isEmpty {
                 HStack(spacing: 4) {
                     ForEach(Array(album.artists.enumerated()), id: \.offset) { i, artist in
                         if i > 0 {
                             Text(", ")
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(AudiaTheme.textSecondary)
                         }
                         if let artistId = artist.id {
                             NavigationLink(value: DetailRoute.artist(browseId: artistId)) {
                                 Text(artist.name)
-                                    .font(.satoshi(.body))
-                                    .fontWeight(.medium)
-                                    .foregroundColor(.secondary)
+                                    .font(.satoshi(.body, weight: .semibold))
+                                    .foregroundStyle(AudiaTheme.textPrimary.opacity(0.88))
                             }
                             .buttonStyle(.plain)
                         } else {
                             Text(artist.name)
-                                .font(.satoshi(.body))
-                                .fontWeight(.medium)
-                                .foregroundColor(.secondary)
+                                .font(.satoshi(.body, weight: .semibold))
+                                .foregroundStyle(AudiaTheme.textPrimary.opacity(0.88))
                         }
                     }
                 }
+                .padding(.horizontal, horizontalPadding)
             }
 
             // Metadata: year • song count • duration
@@ -447,28 +637,20 @@ struct AlbumDetailView: View {
                 Text(metaParts.joined(separator: " • "))
                     .font(.satoshi(.subheadline, weight: .medium))
                     .foregroundStyle(AudiaTheme.textSecondary)
+                    .padding(.horizontal, horizontalPadding)
             }
 
-            // Action buttons: play and shuffle on left
+            // Action buttons: crisp Play pill + Shuffle glass circle
             PlaybackControlsView(
                 showsMore: false,
+                horizontalPadding: horizontalPadding,
+                playFill: useImmersiveChrome ? palette?.primaryButtonFill : nil,
+                playForeground: useImmersiveChrome ? palette?.primaryButtonForeground : nil,
                 onPlay: { playAll(album) },
                 onShuffle: { shufflePlay(album) }
             )
         }
-        .padding(.vertical, 16)
-        .sheet(isPresented: Binding(
-            get: { !PlatformCapabilities.usesDesktopLayout && showMoreSheet },
-            set: { showMoreSheet = $0 }
-        )) {
-            if let album = viewModel.album {
-                AlbumMoreSheet(
-                    album: album,
-                    isSaved: viewModel.isSaved,
-                    onToggleSave: { Task { await viewModel.toggleSave() } }
-                )
-            }
-        }
+        .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
     }
 
     @ViewBuilder
@@ -481,8 +663,12 @@ struct AlbumDetailView: View {
             )
 
             if index < album.songs.count - 1 {
-                Divider()
-                    .padding(.leading, 84)
+                if useImmersiveChrome {
+                    DetailAdaptiveDivider(palette: palette, leadingPadding: 84)
+                } else {
+                    Divider()
+                        .padding(.leading, 84)
+                }
             }
         }
     }

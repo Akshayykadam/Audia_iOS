@@ -14,6 +14,8 @@ struct PlaybackControlsView: View {
     var showsMore: Bool = false
     var compactPlay: Bool = false
     var horizontalPadding: CGFloat = 16
+    var playFill: Color? = nil
+    var playForeground: Color? = nil
     var onPlay: () -> Void
     var onShuffle: () -> Void = {}
     var onMore: () -> Void = {}
@@ -29,10 +31,10 @@ struct PlaybackControlsView: View {
                 if compactPlay {
                     Image(systemName: "play.fill")
                         .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 15, weight: .bold))
-                        .foregroundStyle(AudiaTheme.textPrimary)
+                        .foregroundStyle(playForeground ?? AudiaTheme.textPrimary)
                         .frame(width: PlatformCapabilities.usesDesktopLayout ? 30 : 40, height: PlatformCapabilities.usesDesktopLayout ? 30 : 40)
                         .contentShape(Circle())
-                        .audiaGlassCircle()
+                        .modifier(PlayButtonSurfaceModifier(fill: playFill, isCircle: true))
                 } else {
                     HStack(spacing: 6) {
                         Image(systemName: "play.fill")
@@ -41,11 +43,11 @@ struct PlaybackControlsView: View {
                             .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 15, weight: .bold))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(AudiaTheme.textPrimary)
-                    .padding(.horizontal, 20)
+                    .foregroundStyle(playForeground ?? AudiaTheme.textPrimary)
+                    .padding(.horizontal, 22)
                     .frame(height: PlatformCapabilities.usesDesktopLayout ? 30 : 40)
                     .contentShape(Capsule())
-                    .audiaGlassCapsule()
+                    .modifier(PlayButtonSurfaceModifier(fill: playFill, isCircle: false))
                 }
             }
             .buttonStyle(BouncyScaleButtonStyle(scale: 0.94))
@@ -93,5 +95,29 @@ struct PlaybackControlsView: View {
         }
         .padding(.horizontal, horizontalPadding)
         .padding(.top, 4)
+    }
+}
+
+private struct PlayButtonSurfaceModifier: ViewModifier {
+    let fill: Color?
+    let isCircle: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let fill {
+            if isCircle {
+                content
+                    .background(fill, in: Circle())
+                    .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+            } else {
+                content
+                    .background(fill, in: Capsule())
+                    .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+            }
+        } else if isCircle {
+            content.audiaGlassCircle()
+        } else {
+            content.audiaGlassCapsule()
+        }
     }
 }
