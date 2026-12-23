@@ -96,6 +96,29 @@ extension View {
     }
 
     @ViewBuilder
+    func audiaSymbolBounce<V: Equatable>(value: V) -> some View {
+        if #available(iOS 17.0, *) {
+            self.symbolEffect(.bounce, value: value)
+        } else {
+            self
+        }
+    }
+
+    /// Subtle iOS 17+ interactive horizontal carousel scale/opacity settle matching Apple Music.
+    @ViewBuilder
+    func audiaCarouselScrollTransition() -> some View {
+        if #available(iOS 17.0, *) {
+            self.scrollTransition(.interactive, axis: .horizontal) { content, phase in
+                content
+                    .scaleEffect(phase.isIdentity ? 1.0 : 0.95)
+                    .opacity(phase.isIdentity ? 1.0 : 0.86)
+            }
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
     func audiaOnScrollFadeProgress(
         start: CGFloat,
         distance: CGFloat,

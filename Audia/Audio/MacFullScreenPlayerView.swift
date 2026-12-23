@@ -393,6 +393,7 @@ struct MacFullScreenPlayerView: View {
                     Image(systemName: np.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 28, weight: .bold))
                         .foregroundStyle(.white)
+                        .audiaSymbolReplaceTransition()
                         .frame(width: 44, height: 44)
                 }
                 .buttonStyle(DesktopControlStyle())
@@ -421,6 +422,8 @@ struct MacFullScreenPlayerView: View {
                 Image(systemName: isLiked ? "heart.fill" : "heart")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(isLiked ? Color.red : .white.opacity(0.86))
+                    .audiaSymbolReplaceTransition()
+                    .audiaSymbolBounce(value: isLiked)
                     .frame(width: 34, height: 34)
             }
             .buttonStyle(DesktopControlStyle())

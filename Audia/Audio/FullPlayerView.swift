@@ -760,6 +760,7 @@ private struct LyricsAmbientBackgroundView: View {
                             .font(.satoshi(size: 22, weight: .medium))
                             .foregroundStyle(isLiked ? Color.white : Color.white.opacity(0.76))
                             .audiaSymbolReplaceTransition()
+                            .audiaSymbolBounce(value: isLiked)
                             .frame(width: 36, height: 28)
                             .contentShape(Rectangle())
                     }

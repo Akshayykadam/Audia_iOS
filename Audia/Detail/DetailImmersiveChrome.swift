@@ -52,9 +52,8 @@ struct DetailArtworkPalette: Equatable {
         primary.getRed(&r1, green: &g1, blue: &bl1, alpha: &a1)
         let rawLum = 0.299 * r1 + 0.587 * g1 + 0.114 * bl1
 
-        // Only very bright warm covers (e.g., bright orange/yellow/peach) use dark text;
-        // greens, blues, purples, reds, and portraits look lush with crisp white text.
-        let useLightTheme = s1 > 0.18 && rawLum > 0.66
+        // App is locked to Dark Mode for now; keep all detail pages in rich dark tones.
+        let useLightTheme = false
 
         let tunedPrimary: Color
         let tunedSecondary: Color

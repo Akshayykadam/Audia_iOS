@@ -512,6 +512,8 @@ struct ArtistDetailView: View {
                 Image(systemName: systemName)
                     .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .semibold))
                     .foregroundStyle(fadedColor == .primary ? AudiaTheme.textPrimary : fadedColor)
+                    .audiaSymbolReplaceTransition()
+                    .audiaSymbolBounce(value: systemName)
             }
             .frame(width: PlatformCapabilities.usesDesktopLayout ? 30 : 40, height: PlatformCapabilities.usesDesktopLayout ? 30 : 40)
             .audiaGlassCircle(isActive: false)
@@ -766,6 +768,7 @@ struct ArtistDetailView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .audiaCarouselScrollTransition()
                 .onAppear {
                     DetailArtworkPalette.prime(entityKey: "album_\(album.browseId)", urlString: album.thumbnailUrl)
                 }
@@ -787,6 +790,7 @@ struct ArtistDetailView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .audiaCarouselScrollTransition()
                 .onAppear {
                     DetailArtworkPalette.prime(entityKey: "album_\(single.browseId)", urlString: single.thumbnailUrl)
                 }
@@ -818,6 +822,7 @@ struct ArtistDetailView: View {
                     }
                 })
                 .buttonStyle(.plain)
+                .audiaCarouselScrollTransition()
             }
         }
     }
@@ -836,6 +841,7 @@ struct ArtistDetailView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .audiaCarouselScrollTransition()
                 .onAppear {
                     DetailArtworkPalette.prime(entityKey: "playlist_\(playlist.id)", urlString: playlist.thumbnailUrl)
                 }
@@ -860,6 +866,7 @@ struct ArtistDetailView: View {
                     .frame(width: 120)
                 }
                 .buttonStyle(.plain)
+                .audiaCarouselScrollTransition()
                 .onAppear {
                     DetailArtworkPalette.prime(entityKey: "artist_\(related.browseId)", urlString: related.thumbnailUrl)
                 }

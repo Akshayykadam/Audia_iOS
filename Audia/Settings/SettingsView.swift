@@ -74,49 +74,7 @@ struct SettingsView: View {
             ScrollViewReader { proxy in
                 List {
                     Group {
-                Section {
-                    if !PlatformCapabilities.usesDesktopLayout {
-                        SettingsToggleRow(
-                            "Dark Mode",
-                            icon: "moon.fill",
-                            isOn: Binding(
-                                get: {
-                                    if settings.themeMode == .system {
-                                        return colorScheme == .dark
-                                    }
-                                    return settings.themeMode == .dark
-                                },
-                                set: { isDark in
-                                    settings.themeMode = isDark ? .dark : .light
-                                }
-                            )
-                        )
-                    }
-                    SettingsToggleRow(
-                        "Match System",
-                        icon: "circle.lefthalf.filled",
-                        isOn: Binding(
-                            get: { settings.themeMode == .system },
-                            set: { isSystem in
-                                if PlatformCapabilities.usesDesktopLayout {
-                                    settings.themeMode = isSystem ? .system : .dark
-                                } else if isSystem {
-                                    settings.themeMode = .system
-                                } else {
-                                    settings.themeMode = colorScheme == .dark ? .dark : .light
-                                }
-                            }
-                        )
-                    )
-                } header: {
-                    sectionHeader("Appearance")
-                } footer: {
-                    sectionFooter(
-                        PlatformCapabilities.usesDesktopLayout
-                            ? "Follow your device appearance, or turn off to always use dark mode."
-                            : "Switch between light and dark mode, or follow your device settings."
-                    )
-                }
+                // Appearance section (Dark Mode / Match System toggles) hidden while locked to Dark Mode.
 
                 Section {
                     SettingsNavigationRow("Equalizer", icon: "slider.vertical.3") {

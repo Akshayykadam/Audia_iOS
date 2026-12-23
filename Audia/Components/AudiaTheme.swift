@@ -206,32 +206,32 @@ public enum AudiaTheme {
         dark: UIColor.black
     )
 
-    // MARK: - Backgrounds
+    // MARK: - Backgrounds (Graphite)
     public static let background = dynamicColor(
-        light: UIColor.systemBackground,
-        dark: UIColor.black
+        light: UIColor(red: 245/255, green: 245/255, blue: 247/255, alpha: 1.0),
+        dark: UIColor(red: 17/255, green: 17/255, blue: 19/255, alpha: 1.0)
     )
     public static let backgroundGradient = dynamicColor(
-        light: UIColor.systemBackground,
-        dark: UIColor.black
+        light: UIColor(red: 245/255, green: 245/255, blue: 247/255, alpha: 1.0),
+        dark: UIColor(red: 17/255, green: 17/255, blue: 19/255, alpha: 1.0)
     )
     
     // MARK: - Surfaces & Containers
     public static let surface = dynamicColor(
-        light: UIColor(white: 0.95, alpha: 1.0),
-        dark: UIColor(white: 0.08, alpha: 1.0)
+        light: UIColor.white,
+        dark: UIColor(red: 28/255, green: 28/255, blue: 31/255, alpha: 1.0)
     )
     public static let surfaceVariant = dynamicColor(
-        light: UIColor(white: 0.90, alpha: 1.0),
-        dark: UIColor(white: 0.14, alpha: 1.0)
+        light: UIColor(red: 236/255, green: 236/255, blue: 239/255, alpha: 1.0),
+        dark: UIColor(red: 37/255, green: 37/255, blue: 41/255, alpha: 1.0)
     )
     public static let surfaceElevated = dynamicColor(
-        light: UIColor(white: 0.98, alpha: 1.0),
-        dark: UIColor(white: 0.20, alpha: 1.0)
+        light: UIColor.white,
+        dark: UIColor(red: 44/255, green: 44/255, blue: 49/255, alpha: 1.0)
     )
     public static let surfaceBorder = dynamicColor(
-        light: UIColor(white: 0.86, alpha: 1.0),
-        dark: UIColor(white: 0.18, alpha: 1.0)
+        light: UIColor(red: 226/255, green: 226/255, blue: 230/255, alpha: 1.0),
+        dark: UIColor(red: 48/255, green: 48/255, blue: 54/255, alpha: 1.0)
     )
 
     // MARK: - Sheets & Menus

@@ -223,6 +223,7 @@ struct HomeScreenView: View {
                         }
                     }
                     .frame(width: 288, alignment: .topLeading)
+                    .audiaCarouselScrollTransition()
                 }
             }
         }
@@ -277,8 +278,10 @@ struct HomeScreenView: View {
                     let item = section.items[i]
                     if case .song(let s) = item, !queue.isEmpty {
                         YouTubeGridItemView(item: item, onTap: { handleSongTap(s, in: queue) })
+                            .audiaCarouselScrollTransition()
                     } else {
                         YouTubeGridItemView(item: item, onTap: { handleItemTap(item) })
+                            .audiaCarouselScrollTransition()
                     }
                 }
             }

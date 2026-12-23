@@ -13,41 +13,7 @@ struct AppearanceSettingsView: View {
 
     var body: some View {
         List {
-            Section {
-                SettingsToggleRow(
-                    "Dark Mode",
-                    icon: "moon.fill",
-                    isOn: Binding(
-                        get: {
-                            if settings.themeMode == .system {
-                                return colorScheme == .dark
-                            }
-                            return settings.themeMode == .dark
-                        },
-                        set: { isDark in
-                            settings.themeMode = isDark ? .dark : .light
-                        }
-                    )
-                )
-                SettingsToggleRow(
-                    "Match System",
-                    icon: "circle.lefthalf.filled",
-                    isOn: Binding(
-                        get: { settings.themeMode == .system },
-                        set: { isSystem in
-                            if isSystem {
-                                settings.themeMode = .system
-                            } else {
-                                settings.themeMode = colorScheme == .dark ? .dark : .light
-                            }
-                        }
-                    )
-                )
-            } header: {
-                Text("Theme")
-            } footer: {
-                Text("Choose between light and dark mode, or follow your device settings.")
-            }
+            // Theme toggles (Dark Mode / Match System) hidden while app is locked to Dark Mode.
 
             Section {
                 LazyVGrid(columns: columns, spacing: 14) {

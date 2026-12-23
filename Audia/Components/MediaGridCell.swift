@@ -9,6 +9,7 @@ import SwiftUI
 /// artist albums carousel and search album carousel. `size` fixes the width
 /// for carousels; nil sizes flexibly for grids.
 struct MediaGridCell: View {
+    @Environment(\.colorScheme) private var colorScheme
     var thumbnailUrl: String?
     var title: String
     var subtitle: String?
@@ -20,6 +21,15 @@ struct MediaGridCell: View {
                 .aspectRatio(1, contentMode: .fill)
                 .frame(width: size, height: size)
                 .clipShape(RoundedRectangle(cornerRadius: DesignTokens.cardRadius))
+                .overlay(
+                    RoundedRectangle(cornerRadius: DesignTokens.cardRadius)
+                        .strokeBorder(AudiaTheme.textPrimary.opacity(0.08), lineWidth: 0.5)
+                )
+                .shadow(
+                    color: colorScheme == .light ? Color.black.opacity(0.08) : .clear,
+                    radius: 8,
+                    y: 3
+                )
 
             Text(title)
                 .font(.satoshi(.subheadline, weight: .semibold))
@@ -49,6 +59,10 @@ struct HeroArtworkView: View {
         AsyncImageView(url: url)
             .frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: DesignTokens.tileRadius))
+            .overlay(
+                RoundedRectangle(cornerRadius: DesignTokens.tileRadius)
+                    .strokeBorder(AudiaTheme.textPrimary.opacity(0.08), lineWidth: 0.5)
+            )
             .shadow(color: .black.opacity(0.2), radius: 12, y: 4)
     }
 }

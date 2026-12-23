@@ -185,7 +185,7 @@ struct AudiaApp: App {
                 #if canImport(UIKit)
                 .background(
                     WindowTintView(
-                        themeMode: settings.themeMode,
+                        themeMode: .dark,
                         isMonochrome: settings.accentName == AccentPreset.all.first?.name,
                         customTint: UIColor(settings.accentColor)
                     )

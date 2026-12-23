@@ -3,6 +3,7 @@
 //  Audia
 //
 
+import Combine
 import SwiftUI
 
 /// Trailing ⋮ button shared by every song row.
@@ -202,18 +203,30 @@ struct SongRowView: View {
     var onNavigate: ((DetailRoute) -> Void)?
     var onRemoveFromPlaylist: (() -> Void)? = nil
 
+    @Environment(\.colorScheme) private var colorScheme
     @StateObject private var durations = DurationResolver()
     @State private var showPlaylistPicker = false
     @ObservedObject private var artworkStore = AlbumArtworkStore.shared
 
     var body: some View {
+        let resolvedURL = artworkStore.resolvedURL(for: song)
         HStack(spacing: 14) {
             AsyncImageView(
-                url: artworkStore.resolvedURL(for: song),
+                url: resolvedURL,
                 targetSize: CGSize(width: artSize, height: artSize)
             )
-                .frame(width: artSize, height: artSize)
-                .clipShape(RoundedRectangle(cornerRadius: artRadius, style: .continuous))
+            .frame(width: artSize, height: artSize)
+            .clipShape(RoundedRectangle(cornerRadius: artRadius, style: .continuous))
+            .overlay(SongRowPlayingOverlay(videoId: song.videoId, cornerRadius: artRadius))
+            .overlay(
+                RoundedRectangle(cornerRadius: artRadius, style: .continuous)
+                    .strokeBorder(AudiaTheme.textPrimary.opacity(0.08), lineWidth: 0.5)
+            )
+            .shadow(
+                color: colorScheme == .light ? Color.black.opacity(0.06) : .clear,
+                radius: 4,
+                y: 2
+            )
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(song.title)
@@ -258,6 +271,7 @@ struct SongRowView: View {
         .padding(.horizontal, DesignTokens.screenHPadding)
         .padding(.vertical, 8)
         .contentShape(Rectangle())
+        .modifier(SongRowSwipeModifier(song: song, enabled: !PlatformCapabilities.usesDesktopLayout))
         .onTapGesture {
             Haptics.playTrack()
             onTap()
@@ -272,6 +286,12 @@ struct SongRowView: View {
                     }
                 },
                 onRemoveFromPlaylist: onRemoveFromPlaylist
+            )
+        } preview: {
+            SongContextMenuPreview(
+                song: song,
+                artworkURL: resolvedURL,
+                durationText: durations.effectiveDuration(known: song.duration).formattedDuration
             )
         }
         .sheet(isPresented: $showPlaylistPicker) {
@@ -331,9 +351,11 @@ struct SongDownloadButton: View {
             ZStack {
                 switch state {
                 case .completed:
-                    Image(systemName: "arrow.down.circle")
+                    Image(systemName: "checkmark.circle.fill")
                         .font(.satoshi(size: 18, weight: .medium))
-                        .foregroundStyle(AudiaTheme.textSecondary.opacity(0.35))
+                        .foregroundStyle(AudiaTheme.textPrimary.opacity(0.62))
+                        .audiaSymbolReplaceTransition()
+                        .audiaSymbolBounce(value: state == .completed)
                 case .downloading(let fraction):
                     ZStack {
                         Circle()
@@ -352,6 +374,7 @@ struct SongDownloadButton: View {
                     Image(systemName: "arrow.down.circle")
                         .font(.satoshi(size: 18, weight: .medium))
                         .foregroundStyle(AudiaTheme.textSecondary)
+                        .audiaSymbolReplaceTransition()
                 }
             }
             .frame(width: 36, height: 36)
@@ -359,5 +382,215 @@ struct SongDownloadButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(state == .completed ? "Downloaded" : "Download")
+    }
+}
+
+// MARK: - Active Playing Bars Badge (#4)
+
+/// Lightweight 3-bar equalizer overlay rendered only on the currently playing track's artwork.
+/// Subscribes strictly to `videoId` and `isPlaying` changes so rows never re-render on time ticks.
+private struct SongRowPlayingOverlay: View {
+    let videoId: String
+    let cornerRadius: CGFloat
+
+    @State private var isCurrentTrack = NowPlaying.shared.videoId == ""
+    @State private var isPlaying = NowPlaying.shared.isPlaying
+
+    var body: some View {
+        Group {
+            if isCurrentTrack {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(Color.black.opacity(0.46))
+                    .overlay {
+                        NowPlayingMiniBars(isPlaying: isPlaying)
+                    }
+                    .transition(.opacity)
+            }
+        }
+        .onAppear {
+            isCurrentTrack = (NowPlaying.shared.videoId == videoId)
+            isPlaying = NowPlaying.shared.isPlaying
+        }
+        .onReceive(NowPlaying.shared.$videoId.removeDuplicates()) { currentId in
+            let matches = (currentId == videoId)
+            if isCurrentTrack != matches {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    isCurrentTrack = matches
+                }
+            }
+        }
+        .onReceive(NowPlaying.shared.$isPlaying.removeDuplicates()) { playing in
+            if isPlaying != playing {
+                isPlaying = playing
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct NowPlayingMiniBars: View {
+    let isPlaying: Bool
+
+    var body: some View {
+        if isPlaying {
+            TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                HStack(alignment: .bottom, spacing: 2.5) {
+                    bar(height: 5 + 10 * abs(sin(t * 5.2)))
+                    bar(height: 5 + 12 * abs(sin(t * 6.4 + 1.1)))
+                    bar(height: 5 + 9 * abs(sin(t * 4.7 + 2.3)))
+                }
+                .frame(height: 17, alignment: .bottom)
+            }
+        } else {
+            HStack(alignment: .bottom, spacing: 2.5) {
+                bar(height: 5)
+                bar(height: 7)
+                bar(height: 5)
+            }
+            .frame(height: 17, alignment: .bottom)
+        }
+    }
+
+    private func bar(height: CGFloat) -> some View {
+        Capsule()
+            .fill(Color.white)
+            .frame(width: 3, height: height)
+    }
+}
+
+// MARK: - Context Menu Artwork Preview (#6)
+
+private struct SongContextMenuPreview: View {
+    let song: SongItem
+    let artworkURL: String?
+    let durationText: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            AsyncImageView(url: artworkURL, targetSize: CGSize(width: 260, height: 260))
+                .frame(width: 240, height: 240)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(song.title)
+                    .font(.satoshi(size: 16, weight: .bold))
+                    .foregroundStyle(AudiaTheme.textPrimary)
+                    .lineLimit(2)
+
+                let artistLine = song.artists.map(\.name).filter { !$0.isEmpty }.joined(separator: ", ")
+                let subtitle = [artistLine, durationText].filter { !$0.isEmpty }.joined(separator: " • ")
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.satoshi(size: 13, weight: .medium))
+                        .foregroundStyle(AudiaTheme.textSecondary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(width: 240, alignment: .leading)
+        }
+        .padding(14)
+        .background(AudiaTheme.surface)
+    }
+}
+
+// MARK: - Swipe-to-Play-Next & Swipe-to-Like (#6)
+
+private struct SongRowSwipeModifier: ViewModifier {
+    let song: SongItem
+    let enabled: Bool
+
+    @State private var offsetX: CGFloat = 0
+    @State private var didTrigger = false
+
+    private let triggerThreshold: CGFloat = 68
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            ZStack {
+                if offsetX > 6 {
+                    HStack {
+                        HStack(spacing: 6) {
+                            Image(systemName: "text.insert")
+                                .font(.system(size: 14, weight: .bold))
+                            Text("Play Next")
+                                .font(.satoshi(size: 12, weight: .bold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(
+                            Capsule()
+                                .fill(Color.blue.opacity(min(1, Double(offsetX / triggerThreshold))))
+                        )
+                        Spacer()
+                    }
+                    .padding(.leading, 12)
+                } else if offsetX < -6 {
+                    let liked = LikeStore.shared.isLiked(videoId: song.videoId)
+                    HStack {
+                        Spacer()
+                        HStack(spacing: 6) {
+                            Text(liked ? "Unlike" : "Like")
+                                .font(.satoshi(size: 12, weight: .bold))
+                            Image(systemName: liked ? "heart.slash.fill" : "heart.fill")
+                                .font(.system(size: 14, weight: .bold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(
+                            Capsule()
+                                .fill(Color.pink.opacity(min(1, Double(-offsetX / triggerThreshold))))
+                        )
+                    }
+                    .padding(.trailing, 12)
+                }
+
+                content
+                    .offset(x: offsetX)
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 16)
+                    .onChanged { value in
+                        let tx = value.translation.width
+                        let ty = value.translation.height
+                        guard abs(tx) > abs(ty) * 1.35 else { return }
+                        let clamped = max(-100, min(100, tx * 0.72))
+                        offsetX = clamped
+                        if !didTrigger && abs(clamped) >= triggerThreshold {
+                            didTrigger = true
+                            Haptics.selection()
+                        } else if didTrigger && abs(clamped) < triggerThreshold - 8 {
+                            didTrigger = false
+                        }
+                    }
+                    .onEnded { value in
+                        let tx = value.translation.width
+                        let ty = value.translation.height
+                        if abs(tx) > abs(ty) * 1.35 {
+                            if offsetX >= triggerThreshold {
+                                let np = NowPlaying.shared
+                                let insertIndex = min(np.queueIndex + 1, np.queueSongs.count)
+                                np.queueSongs.insert(song, at: insertIndex)
+                                np.repairQueueIndex()
+                                np.persistQueueState()
+                                Haptics.success()
+                            } else if offsetX <= -triggerThreshold {
+                                Task { await LikeStore.shared.toggle(song: song) }
+                                Haptics.success()
+                            }
+                        }
+                        didTrigger = false
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.80)) {
+                            offsetX = 0
+                        }
+                    }
+            )
+        } else {
+            content
+        }
     }
 }

@@ -126,11 +126,7 @@ final class SettingsStore: ObservableObject {
     }
 
     var preferredColorScheme: ColorScheme? {
-        switch themeMode {
-        case .system: return nil
-        case .light: return .light
-        case .dark: return .dark
-        }
+        .dark
     }
 
     @Published var defaultTab: Int {
