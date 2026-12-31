@@ -150,11 +150,15 @@ public enum SatoshiFontLoader {
             let appearance = UINavigationBarAppearance()
             appearance.configureWithOpaqueBackground()
             appearance.backgroundColor = UIColor { traits in
-                traits.userInterfaceStyle == .light ? .systemBackground : .black
+                traits.userInterfaceStyle == .light
+                    ? UIColor(red: 247/255, green: 246/255, blue: 243/255, alpha: 1.0)
+                    : UIColor(red: 17/255, green: 17/255, blue: 19/255, alpha: 1.0)
             }
             appearance.shadowColor = .clear
             let titleColor = UIColor { traits in
-                traits.userInterfaceStyle == .light ? .label : .white
+                traits.userInterfaceStyle == .light
+                    ? UIColor(red: 17/255, green: 17/255, blue: 19/255, alpha: 1.0)
+                    : .white
             }
             if let largeFont = UIFont(name: "Satoshi-Bold", size: 32) {
                 appearance.largeTitleTextAttributes = [.font: largeFont, .foregroundColor: titleColor]
@@ -190,7 +194,7 @@ public enum AudiaTheme {
     // MARK: - Monochrome Brand Colors (Dynamic High-Contrast)
     #if canImport(UIKit)
     public static let primary = dynamicColor(
-        light: UIColor.black,
+        light: UIColor(red: 20/255, green: 20/255, blue: 22/255, alpha: 1.0),
         dark: UIColor.white
     )
     public static let primaryDark = dynamicColor(
@@ -198,7 +202,7 @@ public enum AudiaTheme {
         dark: UIColor(white: 0.82, alpha: 1.0)
     )
     public static let primaryLight = dynamicColor(
-        light: UIColor(white: 0.05, alpha: 1.0),
+        light: UIColor(red: 17/255, green: 17/255, blue: 19/255, alpha: 1.0),
         dark: UIColor.white
     )
     public static let onPrimary = dynamicColor(
@@ -206,13 +210,13 @@ public enum AudiaTheme {
         dark: UIColor.black
     )
 
-    // MARK: - Backgrounds (Graphite)
+    // MARK: - Backgrounds (Warm Alabaster Light / Graphite Dark)
     public static let background = dynamicColor(
-        light: UIColor(red: 245/255, green: 245/255, blue: 247/255, alpha: 1.0),
+        light: UIColor(red: 247/255, green: 246/255, blue: 243/255, alpha: 1.0),
         dark: UIColor(red: 17/255, green: 17/255, blue: 19/255, alpha: 1.0)
     )
     public static let backgroundGradient = dynamicColor(
-        light: UIColor(red: 245/255, green: 245/255, blue: 247/255, alpha: 1.0),
+        light: UIColor(red: 247/255, green: 246/255, blue: 243/255, alpha: 1.0),
         dark: UIColor(red: 17/255, green: 17/255, blue: 19/255, alpha: 1.0)
     )
     
@@ -222,7 +226,7 @@ public enum AudiaTheme {
         dark: UIColor(red: 28/255, green: 28/255, blue: 31/255, alpha: 1.0)
     )
     public static let surfaceVariant = dynamicColor(
-        light: UIColor(red: 236/255, green: 236/255, blue: 239/255, alpha: 1.0),
+        light: UIColor(red: 238/255, green: 237/255, blue: 233/255, alpha: 1.0),
         dark: UIColor(red: 37/255, green: 37/255, blue: 41/255, alpha: 1.0)
     )
     public static let surfaceElevated = dynamicColor(
@@ -230,13 +234,13 @@ public enum AudiaTheme {
         dark: UIColor(red: 44/255, green: 44/255, blue: 49/255, alpha: 1.0)
     )
     public static let surfaceBorder = dynamicColor(
-        light: UIColor(red: 226/255, green: 226/255, blue: 230/255, alpha: 1.0),
+        light: UIColor(red: 229/255, green: 227/255, blue: 221/255, alpha: 1.0),
         dark: UIColor(red: 48/255, green: 48/255, blue: 54/255, alpha: 1.0)
     )
 
     // MARK: - Sheets & Menus
     public static let sheetBackground = dynamicColor(
-        light: UIColor(red: 242/255, green: 242/255, blue: 247/255, alpha: 1.0),
+        light: UIColor(red: 244/255, green: 243/255, blue: 239/255, alpha: 1.0),
         dark: UIColor(red: 28/255, green: 28/255, blue: 30/255, alpha: 1.0)
     )
     public static let sheetSurface = dynamicColor(
@@ -244,25 +248,25 @@ public enum AudiaTheme {
         dark: UIColor(red: 44/255, green: 44/255, blue: 46/255, alpha: 1.0)
     )
     public static let sheetBorder = dynamicColor(
-        light: UIColor(white: 0.88, alpha: 1.0),
+        light: UIColor(red: 226/255, green: 224/255, blue: 218/255, alpha: 1.0),
         dark: UIColor(white: 0.28, alpha: 0.45)
     )
     public static let sheetTrack = dynamicColor(
-        light: UIColor(white: 0.85, alpha: 1.0),
+        light: UIColor(red: 221/255, green: 219/255, blue: 213/255, alpha: 1.0),
         dark: UIColor(white: 0.35, alpha: 1.0)
     )
     
     // MARK: - Typography Colors
     public static let textPrimary = dynamicColor(
-        light: UIColor.black,
+        light: UIColor(red: 17/255, green: 17/255, blue: 19/255, alpha: 1.0),
         dark: UIColor.white
     )
     public static let textSecondary = dynamicColor(
-        light: UIColor(white: 0.42, alpha: 1.0),
+        light: UIColor(red: 95/255, green: 95/255, blue: 100/255, alpha: 1.0),
         dark: UIColor(white: 0.65, alpha: 1.0)
     )
     public static let textMuted = dynamicColor(
-        light: UIColor(white: 0.60, alpha: 1.0),
+        light: UIColor(red: 142/255, green: 142/255, blue: 147/255, alpha: 1.0),
         dark: UIColor(white: 0.42, alpha: 1.0)
     )
     #else
@@ -353,7 +357,12 @@ public struct AmoledToggleStyle: ToggleStyle {
                     )
 
                 Circle()
-                    .fill(configuration.isOn ? AudiaTheme.onPrimary : (colorScheme == .light ? AudiaTheme.textSecondary : Color.white))
+                    .fill(configuration.isOn ? AudiaTheme.onPrimary : Color.white)
+                    .shadow(
+                        color: colorScheme == .light ? Color.black.opacity(configuration.isOn ? 0.0 : 0.16) : .clear,
+                        radius: 2,
+                        y: 1
+                    )
                     .frame(width: knobSize, height: knobSize)
                     .padding(.horizontal, 3)
             }

@@ -68,10 +68,17 @@ struct YouTubeGridItemView: View {
                 )
                     .frame(width: artworkSize, height: artworkSize)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(
+                                Color.black.opacity(colorScheme == .dark ? 0.0 : 0.06),
+                                lineWidth: 0.75
+                            )
+                    )
                     .shadow(
-                        color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.08),
-                        radius: 10,
-                        y: 5
+                        color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.13),
+                        radius: colorScheme == .dark ? 10 : 12,
+                        y: colorScheme == .dark ? 5 : 6
                     )
 
                 VStack(alignment: .leading, spacing: 2) {

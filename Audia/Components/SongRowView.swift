@@ -271,7 +271,6 @@ struct SongRowView: View {
         .padding(.horizontal, DesignTokens.screenHPadding)
         .padding(.vertical, 8)
         .contentShape(Rectangle())
-        .modifier(SongRowSwipeModifier(song: song, enabled: !PlatformCapabilities.usesDesktopLayout))
         .onTapGesture {
             Haptics.playTrack()
             onTap()
@@ -492,105 +491,5 @@ private struct SongContextMenuPreview: View {
         }
         .padding(14)
         .background(AudiaTheme.surface)
-    }
-}
-
-// MARK: - Swipe-to-Play-Next & Swipe-to-Like (#6)
-
-private struct SongRowSwipeModifier: ViewModifier {
-    let song: SongItem
-    let enabled: Bool
-
-    @State private var offsetX: CGFloat = 0
-    @State private var didTrigger = false
-
-    private let triggerThreshold: CGFloat = 68
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if enabled {
-            ZStack {
-                if offsetX > 6 {
-                    HStack {
-                        HStack(spacing: 6) {
-                            Image(systemName: "text.insert")
-                                .font(.system(size: 14, weight: .bold))
-                            Text("Play Next")
-                                .font(.satoshi(size: 12, weight: .bold))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(
-                            Capsule()
-                                .fill(Color.blue.opacity(min(1, Double(offsetX / triggerThreshold))))
-                        )
-                        Spacer()
-                    }
-                    .padding(.leading, 12)
-                } else if offsetX < -6 {
-                    let liked = LikeStore.shared.isLiked(videoId: song.videoId)
-                    HStack {
-                        Spacer()
-                        HStack(spacing: 6) {
-                            Text(liked ? "Unlike" : "Like")
-                                .font(.satoshi(size: 12, weight: .bold))
-                            Image(systemName: liked ? "heart.slash.fill" : "heart.fill")
-                                .font(.system(size: 14, weight: .bold))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(
-                            Capsule()
-                                .fill(Color.pink.opacity(min(1, Double(-offsetX / triggerThreshold))))
-                        )
-                    }
-                    .padding(.trailing, 12)
-                }
-
-                content
-                    .offset(x: offsetX)
-            }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 16)
-                    .onChanged { value in
-                        let tx = value.translation.width
-                        let ty = value.translation.height
-                        guard abs(tx) > abs(ty) * 1.35 else { return }
-                        let clamped = max(-100, min(100, tx * 0.72))
-                        offsetX = clamped
-                        if !didTrigger && abs(clamped) >= triggerThreshold {
-                            didTrigger = true
-                            Haptics.selection()
-                        } else if didTrigger && abs(clamped) < triggerThreshold - 8 {
-                            didTrigger = false
-                        }
-                    }
-                    .onEnded { value in
-                        let tx = value.translation.width
-                        let ty = value.translation.height
-                        if abs(tx) > abs(ty) * 1.35 {
-                            if offsetX >= triggerThreshold {
-                                let np = NowPlaying.shared
-                                let insertIndex = min(np.queueIndex + 1, np.queueSongs.count)
-                                np.queueSongs.insert(song, at: insertIndex)
-                                np.repairQueueIndex()
-                                np.persistQueueState()
-                                Haptics.success()
-                            } else if offsetX <= -triggerThreshold {
-                                Task { await LikeStore.shared.toggle(song: song) }
-                                Haptics.success()
-                            }
-                        }
-                        didTrigger = false
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.80)) {
-                            offsetX = 0
-                        }
-                    }
-            )
-        } else {
-            content
-        }
     }
 }

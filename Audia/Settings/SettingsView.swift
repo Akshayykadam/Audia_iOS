@@ -74,7 +74,21 @@ struct SettingsView: View {
             ScrollViewReader { proxy in
                 List {
                     Group {
-                // Appearance section (Dark Mode / Match System toggles) hidden while locked to Dark Mode.
+                Section {
+                    Picker(selection: $settings.themeMode) {
+                        ForEach(ThemeMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    } label: {
+                        SettingsIconLabel(title: "Theme", icon: "circle.lefthalf.filled")
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.vertical, 2)
+                } header: {
+                    sectionHeader("Appearance")
+                } footer: {
+                    sectionFooter("Choose System, Light, or Dark appearance. Immersive players stay dark for artwork contrast.")
+                }
 
                 Section {
                     SettingsNavigationRow("Equalizer", icon: "slider.vertical.3") {

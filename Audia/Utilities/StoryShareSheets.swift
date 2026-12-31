@@ -15,8 +15,7 @@ struct ShareSongSheet: View {
     @State private var theme: StoryCardTheme = .saved
     @State private var artwork: UIImage?
     @State private var palette: StorySharePalette = .fallback
-    @State private var backgroundImage: UIImage?
-    @State private var previewComposite: UIImage?
+    @State private var stickerImage: UIImage?
     @State private var activeAction: ShareAction?
 
     private enum ShareAction {
@@ -29,10 +28,10 @@ struct ShareSongSheet: View {
         StoryShareSheetContainer(
             icon: "square.and.arrow.up",
             title: "Share Song",
-            subtitle: "Instagram Story, link, or MP3 audio",
+            subtitle: "Animated Story, link, or MP3 audio",
             palette: palette,
-            previewImage: previewComposite,
-            isLoadingPreview: previewComposite == nil,
+            stickerImage: stickerImage,
+            isLoadingPreview: stickerImage == nil,
             buttons: [
                 StoryActionButtonSpec(
                     title: "Instagram",
@@ -66,31 +65,26 @@ struct ShareSongSheet: View {
     private func loadInitialAssets() async {
         let loaded = await StoryShareHelper.loadArtwork(for: song)
         let extracted = StorySharePalette.extract(from: loaded)
-        let bg = await Task.detached(priority: .userInitiated) {
-            StoryShareHelper.renderBlurredBackground(palette: extracted, artwork: loaded)
-        }.value
         self.artwork = loaded
         self.palette = extracted
-        self.backgroundImage = bg
-        await rebuildPreview()
+        await rebuildSticker()
     }
 
     @MainActor
-    private func rebuildPreview() async {
-        guard let artwork, let bg = backgroundImage else { return }
+    private func rebuildSticker() async {
+        guard let artwork else { return }
         let currentTheme = theme
         let currentPalette = palette
         let currentSong = song
-        let composite = await Task.detached(priority: .userInitiated) {
-            let sticker = StoryShareHelper.renderSongSticker(
+        let sticker = await Task.detached(priority: .userInitiated) {
+            StoryShareHelper.renderSongSticker(
                 song: currentSong,
                 artwork: artwork,
                 theme: currentTheme,
                 palette: currentPalette
             )
-            return StoryShareHelper.renderCompositeImage(background: bg, sticker: sticker)
         }.value
-        self.previewComposite = composite
+        self.stickerImage = sticker
     }
 
     private func cycleTheme() {
@@ -98,7 +92,7 @@ struct ShareSongSheet: View {
         let next = theme.next()
         theme = next
         StoryCardTheme.saved = next
-        Task { await rebuildPreview() }
+        Task { await rebuildSticker() }
     }
 
     private func handleInstagram() {
@@ -108,20 +102,24 @@ struct ShareSongSheet: View {
             let art: UIImage
             if let artwork { art = artwork } else { art = await StoryShareHelper.loadArtwork(for: song) }
             let pal = palette
-            let bg = backgroundImage ?? StoryShareHelper.renderBlurredBackground(palette: pal, artwork: art)
             let currentTheme = theme
             let currentSong = song
-            let (sticker, composite) = await Task.detached(priority: .userInitiated) {
+            let canOpenIG = StoryShareHelper.canOpenInstagramStories
+            let (bg, sticker, composite, videoURL) = await Task.detached(priority: .userInitiated) {
+                let b = StoryShareHelper.renderMeshBackground(palette: pal)
                 let s = StoryShareHelper.renderSongSticker(song: currentSong, artwork: art, theme: currentTheme, palette: pal)
-                let c = StoryShareHelper.renderCompositeImage(background: bg, sticker: s)
-                return (s, c)
+                let c = StoryShareHelper.renderCompositeImage(background: b, sticker: s)
+                let v = canOpenIG ? StoryShareHelper.renderMeshVideo(palette: pal) : nil
+                return (b, s, c, v)
             }.value
             let link = URL.songShareURL(videoId: song.videoId)?.absoluteString ?? song.webUrl
             let fallbackText = "\(song.title) — \(song.artistNamesDisplay)\n\(link)"
+            activeAction = nil
             dismiss()
             try? await Task.sleep(for: .milliseconds(250))
             await StoryShareHelper.shareToInstagramStories(
                 background: bg,
+                backgroundVideoURL: videoURL,
                 sticker: sticker,
                 composite: composite,
                 palette: pal,
@@ -157,8 +155,7 @@ struct ShareLyricsSheet: View {
     @State private var theme: StoryCardTheme = .saved
     @State private var artwork: UIImage?
     @State private var palette: StorySharePalette = .fallback
-    @State private var backgroundImage: UIImage?
-    @State private var previewComposite: UIImage?
+    @State private var stickerImage: UIImage?
     @State private var activeAction: ShareAction?
 
     private enum ShareAction {
@@ -174,10 +171,10 @@ struct ShareLyricsSheet: View {
         StoryShareSheetContainer(
             icon: "quote.bubble.fill",
             title: "Share Lyrics",
-            subtitle: hasWhatsApp ? "Instagram Story or WhatsApp" : "Instagram Story or image",
+            subtitle: hasWhatsApp ? "Animated Story or WhatsApp" : "Animated Story or image",
             palette: palette,
-            previewImage: previewComposite,
-            isLoadingPreview: previewComposite == nil,
+            stickerImage: stickerImage,
+            isLoadingPreview: stickerImage == nil,
             buttons: [
                 StoryActionButtonSpec(
                     title: "Instagram",
@@ -205,33 +202,28 @@ struct ShareLyricsSheet: View {
     private func loadInitialAssets() async {
         let loaded = await StoryShareHelper.loadArtwork(for: song)
         let extracted = StorySharePalette.extract(from: loaded)
-        let bg = await Task.detached(priority: .userInitiated) {
-            StoryShareHelper.renderBlurredBackground(palette: extracted, artwork: loaded)
-        }.value
         self.artwork = loaded
         self.palette = extracted
-        self.backgroundImage = bg
-        await rebuildPreview()
+        await rebuildSticker()
     }
 
     @MainActor
-    private func rebuildPreview() async {
-        guard let artwork, let bg = backgroundImage else { return }
+    private func rebuildSticker() async {
+        guard let artwork else { return }
         let currentTheme = theme
         let currentPalette = palette
         let currentSong = song
         let currentLines = lines
-        let composite = await Task.detached(priority: .userInitiated) {
-            let sticker = StoryShareHelper.renderLyricsSticker(
+        let sticker = await Task.detached(priority: .userInitiated) {
+            StoryShareHelper.renderLyricsSticker(
                 song: currentSong,
                 lines: currentLines,
                 artwork: artwork,
                 theme: currentTheme,
                 palette: currentPalette
             )
-            return StoryShareHelper.renderCompositeImage(background: bg, sticker: sticker)
         }.value
-        self.previewComposite = composite
+        self.stickerImage = sticker
     }
 
     private func cycleTheme() {
@@ -239,7 +231,7 @@ struct ShareLyricsSheet: View {
         let next = theme.next()
         theme = next
         StoryCardTheme.saved = next
-        Task { await rebuildPreview() }
+        Task { await rebuildSticker() }
     }
 
     private func handleInstagram() {
@@ -249,11 +241,12 @@ struct ShareLyricsSheet: View {
             let art: UIImage
             if let artwork { art = artwork } else { art = await StoryShareHelper.loadArtwork(for: song) }
             let pal = palette
-            let bg = backgroundImage ?? StoryShareHelper.renderBlurredBackground(palette: pal, artwork: art)
             let currentTheme = theme
             let currentSong = song
             let currentLines = lines
-            let (sticker, composite) = await Task.detached(priority: .userInitiated) {
+            let canOpenIG = StoryShareHelper.canOpenInstagramStories
+            let (bg, sticker, composite, videoURL) = await Task.detached(priority: .userInitiated) {
+                let b = StoryShareHelper.renderMeshBackground(palette: pal)
                 let s = StoryShareHelper.renderLyricsSticker(
                     song: currentSong,
                     lines: currentLines,
@@ -261,15 +254,18 @@ struct ShareLyricsSheet: View {
                     theme: currentTheme,
                     palette: pal
                 )
-                let c = StoryShareHelper.renderCompositeImage(background: bg, sticker: s)
-                return (s, c)
+                let c = StoryShareHelper.renderCompositeImage(background: b, sticker: s)
+                let v = canOpenIG ? StoryShareHelper.renderMeshVideo(palette: pal) : nil
+                return (b, s, c, v)
             }.value
             let link = URL.songShareURL(videoId: song.videoId)?.absoluteString ?? song.webUrl
             let fallbackText = "\(song.title) — \(song.artistNamesDisplay)\n\(link)"
+            activeAction = nil
             dismiss()
             try? await Task.sleep(for: .milliseconds(250))
             await StoryShareHelper.shareToInstagramStories(
                 background: bg,
+                backgroundVideoURL: videoURL,
                 sticker: sticker,
                 composite: composite,
                 palette: pal,
@@ -286,11 +282,11 @@ struct ShareLyricsSheet: View {
             let art: UIImage
             if let artwork { art = artwork } else { art = await StoryShareHelper.loadArtwork(for: song) }
             let pal = palette
-            let bg = backgroundImage ?? StoryShareHelper.renderBlurredBackground(palette: pal, artwork: art)
             let currentTheme = theme
             let currentSong = song
             let currentLines = lines
             let composite = await Task.detached(priority: .userInitiated) {
+                let b = StoryShareHelper.renderMeshBackground(palette: pal)
                 let s = StoryShareHelper.renderLyricsSticker(
                     song: currentSong,
                     lines: currentLines,
@@ -298,7 +294,7 @@ struct ShareLyricsSheet: View {
                     theme: currentTheme,
                     palette: pal
                 )
-                return StoryShareHelper.renderCompositeImage(background: bg, sticker: s)
+                return StoryShareHelper.renderCompositeImage(background: b, sticker: s)
             }.value
             let link = URL.songShareURL(videoId: song.videoId)?.absoluteString ?? song.webUrl
             let text = "\(song.title) — \(song.artistNamesDisplay)\n\(link)"
@@ -323,7 +319,7 @@ private struct StoryShareSheetContainer: View {
     let title: String
     let subtitle: String
     let palette: StorySharePalette
-    let previewImage: UIImage?
+    let stickerImage: UIImage?
     let isLoadingPreview: Bool
     let buttons: [StoryActionButtonSpec]
     let isBusy: Bool
@@ -403,20 +399,42 @@ private struct StoryShareSheetContainer: View {
     }
 
     private var previewCard: some View {
-        Group {
-            if let previewImage {
-                Image(uiImage: previewImage)
-                    .resizable()
-                    .scaledToFit()
-                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
-                    )
-                    .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
-                    .onTapGesture(perform: onCycleTheme)
-                    .accessibilityLabel("Poster preview, tap to switch theme")
-                    .accessibilityAddTraits(.isButton)
+        ZStack {
+            if let stickerImage {
+                TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: isBusy)) { timeline in
+                    let t = timeline.date.timeIntervalSinceReferenceDate
+                    let phase = (t / 4.0).truncatingRemainder(dividingBy: 1.0)
+                    Canvas { context, size in
+                        context.withCGContext { cg in
+                            StoryShareHelper.drawMeshFrame(
+                                in: cg,
+                                size: size,
+                                palette: palette,
+                                phase: phase
+                            )
+                        }
+                    }
+                }
+                .overlay {
+                    GeometryReader { geo in
+                        let widthScale = geo.size.width / 1080.0
+                        Image(uiImage: stickerImage)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: stickerImage.size.width * widthScale)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+                .aspectRatio(9.0 / 16.0, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8)
+                )
+                .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
+                .onTapGesture(perform: onCycleTheme)
+                .accessibilityLabel("Animated poster preview, tap to switch card theme")
+                .accessibilityAddTraits(.isButton)
             } else if isLoadingPreview {
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
                     .fill(Color.white.opacity(0.08))

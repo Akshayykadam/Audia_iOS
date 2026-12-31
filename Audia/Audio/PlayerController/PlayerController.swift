@@ -1488,8 +1488,13 @@ extension PlayerController {
             nowPlayingInfo.removeValue(forKey: MPNowPlayingInfoPropertyPlaybackQueueCount)
         }
         if let image = np.thumbnailUIImage {
-            nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
             #if os(iOS) && !targetEnvironment(macCatalyst)
+            let squareImage = LockScreenAnimatedArtwork.squareArtwork(
+                from: image,
+                trackID: np.videoId,
+                thumbnailVersion: np.thumbnailVersion
+            )
+            nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: squareImage.size) { _ in squareImage }
             if let vid = np.videoId, !vid.isEmpty {
                 LockScreenAnimatedArtwork.apply(
                     to: &nowPlayingInfo,
@@ -1498,6 +1503,8 @@ extension PlayerController {
                     image: image
                 )
             }
+            #else
+            nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
             #endif
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo
@@ -1513,8 +1520,13 @@ extension PlayerController {
     func updateNowPlayingArtwork() {
         let np = NowPlaying.shared
         if let image = np.thumbnailUIImage {
-            nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
             #if os(iOS) && !targetEnvironment(macCatalyst)
+            let squareImage = LockScreenAnimatedArtwork.squareArtwork(
+                from: image,
+                trackID: np.videoId,
+                thumbnailVersion: np.thumbnailVersion
+            )
+            nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: squareImage.size) { _ in squareImage }
             if let vid = np.videoId, !vid.isEmpty {
                 LockScreenAnimatedArtwork.apply(
                     to: &nowPlayingInfo,
@@ -1523,6 +1535,8 @@ extension PlayerController {
                     image: image
                 )
             }
+            #else
+            nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
             #endif
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo

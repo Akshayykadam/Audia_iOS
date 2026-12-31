@@ -151,7 +151,10 @@ struct ContentView: View {
                     .overlay {
                         if PlatformCapabilities.usesDesktopLayout {
                             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.75)
+                                .strokeBorder(
+                                    colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08),
+                                    lineWidth: 0.75
+                                )
                                 .allowsHitTesting(false)
                         }
                     }
@@ -885,7 +888,7 @@ struct AudiaSolidTabBar: View {
                 }
                 .padding(pillPadding)
                 .audiaGlassCapsule()
-                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.45 : 0.10), radius: 16, y: 6)
+                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.45 : 0.14), radius: 16, y: 6)
 
                 // Sliding Liquid Glass lens bubble (unclipped, can overflow bar height while dragging)
                 if let offsetX = sliderOffsetX {

@@ -85,6 +85,7 @@ struct DesktopCollectionHeader<Artwork: View>: View {
     let title: String
     let kind: String
     var topPadding: CGFloat = 66
+    @Environment(\.colorScheme) private var colorScheme
     @ViewBuilder let artwork: () -> Artwork
 
     var body: some View {
@@ -95,9 +96,12 @@ struct DesktopCollectionHeader<Artwork: View>: View {
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .strokeBorder(.white.opacity(0.14), lineWidth: 0.8)
+                        .strokeBorder(
+                            colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.09),
+                            lineWidth: 0.8
+                        )
                 )
-                .shadow(color: .black.opacity(0.28), radius: 18, y: 8)
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.28 : 0.16), radius: 18, y: 8)
 
             VStack(alignment: .leading, spacing: 10) {
                 Text(LocalizedStringKey(kind))
@@ -125,7 +129,7 @@ struct DesktopCollectionHeader<Artwork: View>: View {
                     .frame(width: geo.size.width, height: 280)
                     .clipped()
                     .blur(radius: 56)
-                    .opacity(0.42)
+                    .opacity(colorScheme == .dark ? 0.42 : 0.24)
                     .mask(
                         LinearGradient(
                             stops: [

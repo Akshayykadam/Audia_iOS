@@ -192,13 +192,27 @@ struct AudiaGlassCardModifier: ViewModifier {
             } else {
                 content
                     .glassEffect(
-                        isInteractive ? .regular.interactive() : .regular,
+                        .regular.tint(Color.white.opacity(0.62)).interactive(isInteractive),
                         in: shape
                     )
+                    .overlay {
+                        shape.strokeBorder(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.85), Color.black.opacity(0.08)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.75
+                        )
+                        .allowsHitTesting(false)
+                    }
             }
         } else {
             content
-                .background(.ultraThinMaterial, in: shape)
+                .background(
+                    shape.fill(colorScheme == .dark ? Color.clear : Color.white.opacity(0.68))
+                        .background(.ultraThinMaterial, in: shape)
+                )
                 .overlay(
                     shape.stroke(
                         colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08),
@@ -240,22 +254,36 @@ struct AudiaGlassCapsuleModifier: ViewModifier {
                         }
                     }
             } else {
-                let lightTint = Color.black.opacity(0.14)
+                let lightTint = isActive
+                    ? Color.black.opacity(0.09)
+                    : Color.white.opacity(0.66)
                 content
                     .glassEffect(
-                        isActive
-                            ? .regular.tint(lightTint).interactive(isInteractive)
-                            : .regular.interactive(isInteractive),
+                        .regular.tint(lightTint).interactive(isInteractive),
                         in: .capsule
                     )
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: isActive
+                                        ? [Color.black.opacity(0.10), Color.black.opacity(0.04)]
+                                        : [Color.white.opacity(0.90), Color.black.opacity(0.07)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.75
+                            )
+                            .allowsHitTesting(false)
+                    }
             }
         } else {
             let fill = colorScheme == .dark
                 ? Color.white.opacity(isActive ? 0.24 : 0.10)
-                : Color.black.opacity(isActive ? 0.14 : 0.06)
+                : (isActive ? Color.black.opacity(0.10) : Color.white.opacity(0.76))
             let stroke = colorScheme == .dark
                 ? Color.white.opacity(isActive ? 0.36 : 0.14)
-                : Color.black.opacity(isActive ? 0.22 : 0.10)
+                : (isActive ? Color.black.opacity(0.14) : Color.black.opacity(0.08))
             content
                 .background(
                     Capsule()
@@ -301,22 +329,36 @@ struct AudiaGlassCircleModifier: ViewModifier {
                         }
                     }
             } else {
-                let lightTint = Color.black.opacity(0.14)
+                let lightTint = isActive
+                    ? Color.black.opacity(0.09)
+                    : Color.white.opacity(0.66)
                 content
                     .glassEffect(
-                        isActive
-                            ? .regular.tint(lightTint).interactive(isInteractive)
-                            : .regular.interactive(isInteractive),
+                        .regular.tint(lightTint).interactive(isInteractive),
                         in: .circle
                     )
+                    .overlay {
+                        Circle()
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: isActive
+                                        ? [Color.black.opacity(0.10), Color.black.opacity(0.04)]
+                                        : [Color.white.opacity(0.90), Color.black.opacity(0.07)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.75
+                            )
+                            .allowsHitTesting(false)
+                    }
             }
         } else {
             let fill = colorScheme == .dark
                 ? Color.white.opacity(isActive ? 0.24 : 0.10)
-                : Color.black.opacity(isActive ? 0.14 : 0.06)
+                : (isActive ? Color.black.opacity(0.10) : Color.white.opacity(0.76))
             let stroke = colorScheme == .dark
                 ? Color.white.opacity(isActive ? 0.36 : 0.14)
-                : Color.black.opacity(isActive ? 0.22 : 0.10)
+                : (isActive ? Color.black.opacity(0.14) : Color.black.opacity(0.08))
             content
                 .background(
                     Circle()

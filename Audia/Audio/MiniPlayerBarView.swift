@@ -52,11 +52,11 @@ struct MiniPlayerBarView: View {
     }
 
     private var titleColor: Color {
-        effectiveColorScheme == .dark ? .white : .black
+        effectiveColorScheme == .dark ? .white : Color(red: 17/255, green: 17/255, blue: 19/255)
     }
 
     private var artistColor: Color {
-        effectiveColorScheme == .dark ? Color.white.opacity(0.70) : Color.black.opacity(0.78)
+        effectiveColorScheme == .dark ? Color.white.opacity(0.70) : Color(red: 72/255, green: 72/255, blue: 78/255)
     }
 
     var body: some View {
@@ -80,7 +80,7 @@ struct MiniPlayerBarView: View {
                 content
                     .clipShape(Capsule())
                     .audiaGlassCapsule()
-                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.45 : 0.08), radius: 14, y: 5)
+                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.45 : 0.13), radius: 16, y: 6)
                     .padding(.horizontal, 16)
             }
         }

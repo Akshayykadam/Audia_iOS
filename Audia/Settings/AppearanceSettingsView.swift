@@ -13,7 +13,19 @@ struct AppearanceSettingsView: View {
 
     var body: some View {
         List {
-            // Theme toggles (Dark Mode / Match System) hidden while app is locked to Dark Mode.
+            Section {
+                Picker("Theme", selection: $settings.themeMode) {
+                    ForEach(ThemeMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.vertical, 2)
+            } header: {
+                Text("Theme")
+            } footer: {
+                Text("Match your device appearance or keep Audia in Light or Dark mode.")
+            }
 
             Section {
                 LazyVGrid(columns: columns, spacing: 14) {
@@ -52,8 +64,9 @@ struct AppearanceSettingsView: View {
             Section {
                 Picker("Default Tab", selection: $settings.defaultTab) {
                     Text("Home").tag(0)
-                    Text("Podcasts").tag(1)
-                    Text("Library").tag(2)
+                    Text("Search").tag(1)
+                    Text("Podcasts").tag(2)
+                    Text("Library").tag(3)
                 }
             } header: {
                 Text("General")
