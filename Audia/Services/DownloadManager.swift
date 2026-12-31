@@ -684,36 +684,133 @@ extension DownloadManager {
         return nil
     }
 
-    // MARK: - File Transfer (ffmpeg)
+    // MARK: - File Transfer (Chunked HTTP Range)
+
+    private static let downloadChunkSize: Int64 = 1_048_576 // 1 MiB — avoids YouTube's ~32 KB/s open-ended throttle
+    private static let downloadUserAgent =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 " +
+        "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 
     private func downloadToFile(
         from url: URL,
         to destination: URL,
         videoId: String
     ) async throws {
-        guard let caPath = Bundle.main.path(forResource: "cacert", ofType: "pem") else {
-            throw NSError(
-                domain: "DownloadManager",
-                code: -1,
-                userInfo: [NSLocalizedDescriptionKey: "CA certificate bundle not found"]
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 120
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+
+        fileManager.createFile(atPath: destination.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: destination)
+        defer { try? handle.close() }
+
+        var offset: Int64 = 0
+        var totalBytes: Int64?
+
+        while true {
+            try Task.checkCancellation()
+            let chunkEnd: Int64
+            if let totalBytes {
+                if offset >= totalBytes { break }
+                chunkEnd = min(offset + Self.downloadChunkSize - 1, totalBytes - 1)
+            } else {
+                chunkEnd = offset + Self.downloadChunkSize - 1
+            }
+
+            let requestedCount = chunkEnd - offset + 1
+            let (data, response) = try await fetchChunk(
+                url: url,
+                start: offset,
+                end: chunkEnd,
+                using: session
             )
+
+            guard !data.isEmpty else {
+                if totalBytes == nil {
+                    throw DownloadError.invalidStreamURL
+                }
+                break
+            }
+
+            try handle.write(contentsOf: data)
+            offset += Int64(data.count)
+
+            if response.statusCode == 200 {
+                // Server ignored Range header and sent the full payload in one response.
+                setProgress(0.85, for: videoId)
+                break
+            }
+
+            if totalBytes == nil {
+                totalBytes = AudiaStreamResolver.parseTotalSize(
+                    from: response.value(forHTTPHeaderField: "Content-Range")
+                )
+            }
+
+            if let totalBytes, totalBytes > 0 {
+                let fraction = 0.05 + 0.80 * min(1.0, Double(offset) / Double(totalBytes))
+                setProgress(fraction, for: videoId)
+                if offset >= totalBytes { break }
+            } else {
+                let fraction = 0.05 + 0.80 * (1 - exp(-Double(offset) / 5_000_000))
+                setProgress(fraction, for: videoId)
+                if Int64(data.count) < requestedCount {
+                    break
+                }
+            }
         }
 
-        let args = [
-            "-y",
-            "-rw_timeout", "30000000",
-            "-cafile", caPath,
-            "-headers", "User-Agent: Mozilla/5.0\r\n",
-            "-i", url.absoluteString,
-            "-c", "copy",
-            destination.path
-        ]
-
-        try await runFFmpeg(arguments: args, videoId: videoId) { [weak self] size in
-            // Asymptotic map so unknown Content-Length still moves the bar.
-            let fraction = 0.05 + 0.80 * (1 - exp(-Double(size) / 5_000_000))
-            self?.setProgress(fraction, for: videoId)
+        if let totalBytes, offset < totalBytes {
+            Log.downloadManager.error("Incomplete download for \(videoId): got \(offset)/\(totalBytes) bytes")
+            throw DownloadError.invalidStreamURL
         }
+    }
+
+    private func fetchChunk(
+        url: URL,
+        start: Int64,
+        end: Int64,
+        using session: URLSession
+    ) async throws -> (Data, HTTPURLResponse) {
+        var lastError: Error?
+        for attempt in 0..<2 {
+            try Task.checkCancellation()
+            var request = URLRequest(url: url)
+            request.httpMethod = "GET"
+            request.timeoutInterval = 20
+            request.setValue(Self.downloadUserAgent, forHTTPHeaderField: "User-Agent")
+            request.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
+
+            do {
+                let (data, response) = try await session.data(for: request)
+                guard let http = response as? HTTPURLResponse else {
+                    throw DownloadError.invalidStreamURL
+                }
+                if (200...299).contains(http.statusCode) {
+                    return (data, http)
+                }
+                Log.downloadManager.error("Chunk HTTP \(http.statusCode) for bytes=\(start)-\(end)")
+                if http.statusCode == 403 || http.statusCode == 416 {
+                    throw DownloadError.httpRejected(http.statusCode)
+                }
+                lastError = DownloadError.httpRejected(http.statusCode)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as DownloadError {
+                if case .httpRejected(let code) = error, code == 403 || code == 416 {
+                    throw error
+                }
+                lastError = error
+            } catch {
+                lastError = error
+            }
+            if attempt == 0 {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+        }
+        throw lastError ?? DownloadError.invalidStreamURL
     }
 
     /// Runs FFmpeg off the main actor via the async API; optionally reports size stats.
@@ -1048,6 +1145,7 @@ extension DownloadManager {
 
 enum DownloadError: Error, LocalizedError {
     case invalidStreamURL
+    case httpRejected(Int)
     case transcodeFailed
     case storageLimitReached
 
@@ -1055,6 +1153,8 @@ enum DownloadError: Error, LocalizedError {
         switch self {
         case .invalidStreamURL:
             return "The stream URL returned by the server was invalid"
+        case .httpRejected(let status):
+            return "The media server rejected this download (HTTP \(status))."
         case .transcodeFailed:
             return "Could not convert this track for offline playback."
         case .storageLimitReached:

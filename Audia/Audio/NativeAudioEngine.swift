@@ -910,8 +910,8 @@ final class NativeAudioEngine {
             av_dict_set(&dict, "http_persistent", "1", 0)
             if let host = URL(string: openPath)?.host,
                host == "googlevideo.com" || host.hasSuffix(".googlevideo.com") {
-                // Media hosts may accept bounded byte ranges while rejecting an open-ended read.
-                av_dict_set(&dict, "request_size", "524288", 0)
+                // Bounded byte ranges avoid YouTube's ~32 KB/s open-ended read throttle.
+                av_dict_set(&dict, "request_size", "1048576", 0)
                 av_dict_set(&dict, "short_seek_size", "524288", 0)
                 av_dict_set(&dict, "multiple_requests", "1", 0)
             }
@@ -1105,6 +1105,11 @@ final class NativeAudioEngine {
         var packetsRead = 0
         var framesDecoded = 0
         var samplesWritten: Int64 = 0
+        var currentStreamBaseSec: TimeInterval = startAt
+        let isGoogleVideoStream: Bool = {
+            guard let host = URL(string: openPath)?.host else { return false }
+            return host == "googlevideo.com" || host.hasSuffix(".googlevideo.com")
+        }()
         while !session.cancelled.load(ordering: .acquiring) {
             let pendingSeek = session.pendingSeek.exchange(-1, ordering: .acquiringAndReleasing)
             if pendingSeek >= 0 {
@@ -1116,6 +1121,8 @@ final class NativeAudioEngine {
                 if let swr = swrCtx { _ = swr_init(swr) }
                 dsp.setClockBase(targetSec)
                 dsp.endFlush()
+                currentStreamBaseSec = targetSec
+                samplesWritten = 0
                 reachedEOF = false
                 onSeekCompleted()
             }
@@ -1170,6 +1177,19 @@ final class NativeAudioEngine {
                                 }
                             }
                         }
+                    }
+                    let decodedEndSec = currentStreamBaseSec + Double(samplesWritten) / NativeAudioEngine.engineSampleRate
+                    if isGoogleVideoStream,
+                       totalDuration > 20,
+                       packetsRead > 0,
+                       decodedEndSec < totalDuration - 15,
+                       !session.cancelled.load(ordering: .acquiring) {
+                        Log.player.error(
+                            "FFmpeg premature EOF at \(String(format: "%.1f", decodedEndSec))s / " +
+                            "\(String(format: "%.1f", totalDuration))s packets=\(packetsRead)"
+                        )
+                        onError()
+                        return
                     }
                     Log.player.debug(
                         "FFmpeg EOF packets=\(packetsRead) frames=\(framesDecoded) samples=\(samplesWritten)"

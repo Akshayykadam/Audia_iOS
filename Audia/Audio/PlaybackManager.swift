@@ -292,8 +292,15 @@ actor PlaybackManager {
 
     /// Prioritizes authenticated clients when signed in so YouTube Music Premium
     /// accounts receive 256 kbps `AUDIO_QUALITY_HIGH` streams before guest fallbacks.
+    /// Also demotes `ANDROID_VR 1.65.10` behind `1.61.48`/`1.43.32` because YouTube
+    /// rejects mid-stream and open-ended reads from `1.65.10` with HTTP 403.
     private func preferredChain(forDownload: Bool) async -> [FallbackClient] {
-        let base = forDownload ? ClientFallbackChain.forDownload : ClientFallbackChain.preferred
+        var base = forDownload ? ClientFallbackChain.forDownload : ClientFallbackChain.preferred
+        if let vr165Index = base.firstIndex(where: { $0.client == .androidVr1_65_10 }) {
+            let vr165 = base.remove(at: vr165Index)
+            let insertAt = base.firstIndex(where: { $0.client == .mobile }) ?? base.endIndex
+            base.insert(vr165, at: insertAt)
+        }
         let auth = await InnerTubeClient.audiaShared.currentAuth()
         guard auth.sapisid != nil, !auth.cookies.isEmpty else {
             return base

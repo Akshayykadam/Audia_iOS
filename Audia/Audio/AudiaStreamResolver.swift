@@ -179,8 +179,8 @@ enum AudiaStreamResolver: Sendable {
                     continue
                 }
 
-                if !entry.skipValidation || rejectedURL != nil {
-                    let valid = await StreamResolver.validateStream(
+                if forDownload || !entry.skipValidation || rejectedURL != nil {
+                    let valid = await Self.validateStreamRanges(
                         url: result.streamUrl,
                         onStreamRejection: providers.onStreamRejection
                     )
@@ -563,5 +563,89 @@ enum AudiaStreamResolver: Sendable {
     private static func appendingPoToken(to url: String, pot: String) -> String {
         let encoded = pot.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? pot
         return url.contains("?") ? "\(url)&pot=\(encoded)" : "\(url)?pot=\(encoded)"
+    }
+
+    // MARK: - Range Validation (Start + Mid + End)
+
+    /// Validates that a stream serves not only the initial 1 KiB (`bytes=0-1023`),
+    /// but also mid-track and tail byte ranges. Certain clients (e.g. ANDROID_VR 1.65.10)
+    /// return HTTP 206 for the first 512 KiB and HTTP 403 for subsequent ranges.
+    static func validateStreamRanges(
+        url urlString: String,
+        onStreamRejection: (@Sendable () async -> Void)? = nil
+    ) async -> Bool {
+        guard let url = URL(string: urlString) else { return false }
+
+        guard let firstStatus = await probeByteRange(url: url, start: 0, end: 1023) else {
+            return false
+        }
+        if firstStatus.statusCode == 403 {
+            await onStreamRejection?()
+            return false
+        }
+        guard (200...299).contains(firstStatus.statusCode) else {
+            return false
+        }
+
+        // Only multi-chunk media hosts need mid/end verification.
+        guard let totalSize = firstStatus.totalSize, totalSize > 600_000 else {
+            return true
+        }
+
+        let midStart = totalSize / 2
+        let tailStart = max(0, totalSize - 1024)
+        let probes: [(Int64, Int64)] = [
+            (midStart, min(totalSize - 1, midStart + 1023)),
+            (tailStart, totalSize - 1)
+        ]
+
+        for (start, end) in probes {
+            guard let probe = await probeByteRange(url: url, start: start, end: end) else {
+                return false
+            }
+            if probe.statusCode == 403 {
+                await onStreamRejection?()
+                return false
+            }
+            guard (200...299).contains(probe.statusCode) else {
+                return false
+            }
+        }
+        return true
+    }
+
+    private struct RangeProbeResult {
+        let statusCode: Int
+        let totalSize: Int64?
+    }
+
+    private static func probeByteRange(url: URL, start: Int64, end: Int64) async -> RangeProbeResult? {
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 5
+        request.setValue(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 " +
+                "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+            forHTTPHeaderField: "User-Agent"
+        )
+        request.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
+
+        do {
+            let (_, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else { return nil }
+            let totalSize = parseTotalSize(from: http.value(forHTTPHeaderField: "Content-Range"))
+            return RangeProbeResult(statusCode: http.statusCode, totalSize: totalSize)
+        } catch {
+            return nil
+        }
+    }
+
+    static func parseTotalSize(from contentRange: String?) -> Int64? {
+        guard let contentRange,
+              let slashIndex = contentRange.lastIndex(of: "/") else { return nil }
+        let totalPart = contentRange[contentRange.index(after: slashIndex)...]
+            .trimmingCharacters(in: .whitespaces)
+        guard totalPart != "*" else { return nil }
+        return Int64(totalPart)
     }
 }
