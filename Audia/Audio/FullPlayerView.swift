@@ -319,7 +319,7 @@ struct FullPlayerView: View {
     /// A natural-height inspector; the phone player should not stretch to fill a Mac window.
     private func desktopPlayer(presentation: NowPlayingPanelPresentation) -> some View {
         GeometryReader { geometry in
-            let side = min(248, geometry.size.width - 40, max(140, geometry.size.height * 0.34))
+            let side = min(400, geometry.size.width - 56, max(140, geometry.size.height * 0.42))
             VStack(spacing: 0) {
                 NowPlayingPaneHeader(onCollapse: onCollapse, presentation: presentation) {
                     if !settings.audioOnlyMode, np.hasVideo {

@@ -4,8 +4,17 @@ import SwiftUI
 enum DesktopLayout {
     static let sidebarWidth: CGFloat = 184
     static let playerWidth: CGFloat = 304
+    static let minPlayerWidth: CGFloat = 280
+    static let maxPlayerWidth: CGFloat = 560
+    static let minContentWidth: CGFloat = 360
     static let playerBreakpoint: CGFloat = 1_040
     static let pagePadding: CGFloat = 24
+
+    static func clampedPlayerWidth(_ proposed: CGFloat, windowWidth: CGFloat, sidebarWidth: CGFloat) -> CGFloat {
+        let maxAvailable = max(minPlayerWidth, windowWidth - sidebarWidth - minContentWidth - 32)
+        let upperBound = min(maxPlayerWidth, maxAvailable)
+        return min(upperBound, max(minPlayerWidth, proposed))
+    }
 
     static var moodColumns: [GridItem] {
         #if targetEnvironment(macCatalyst)
@@ -223,3 +232,112 @@ struct DesktopMiniPlayer: View {
         .animation(.easeInOut(duration: 0.22), value: music.videoId)
     }
 }
+
+#if targetEnvironment(macCatalyst)
+/// Native macOS-style draggable divider for resizing the right-hand Now Playing pane.
+struct MacPaneResizeHandle: View {
+    @Binding var width: Double
+    @Binding var isDragging: Bool
+    let windowWidth: CGFloat
+    let sidebarWidth: CGFloat
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+    @State private var dragStartWidth: CGFloat?
+
+    var body: some View {
+        ZStack {
+            Color.clear
+            Capsule(style: .continuous)
+                .fill(handleColor)
+                .frame(width: isDragging ? 4 : 3, height: isDragging ? 52 : 36)
+                .opacity((isHovered || isDragging) ? 1 : 0)
+                .animation(.easeOut(duration: 0.14), value: isHovered)
+                .animation(.easeOut(duration: 0.14), value: isDragging)
+        }
+        .frame(width: 10)
+        .frame(maxHeight: .infinity)
+        .padding(.vertical, 36)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            isHovered = hovering
+            MacResizeCursor.setActive(hovering || isDragging)
+        }
+        .gesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { value in
+                    if dragStartWidth == nil {
+                        dragStartWidth = DesktopLayout.clampedPlayerWidth(
+                            CGFloat(width),
+                            windowWidth: windowWidth,
+                            sidebarWidth: sidebarWidth
+                        )
+                        isDragging = true
+                        MacResizeCursor.setActive(true)
+                    }
+                    guard let start = dragStartWidth else { return }
+                    let proposed = start - value.translation.width
+                    let clamped = DesktopLayout.clampedPlayerWidth(
+                        proposed,
+                        windowWidth: windowWidth,
+                        sidebarWidth: sidebarWidth
+                    )
+                    width = Double(clamped)
+                }
+                .onEnded { _ in
+                    dragStartWidth = nil
+                    isDragging = false
+                    MacResizeCursor.setActive(isHovered)
+                }
+        )
+        .onTapGesture(count: 2) {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                width = Double(DesktopLayout.clampedPlayerWidth(
+                    DesktopLayout.playerWidth,
+                    windowWidth: windowWidth,
+                    sidebarWidth: sidebarWidth
+                ))
+            }
+        }
+        .onDisappear {
+            dragStartWidth = nil
+            isDragging = false
+            MacResizeCursor.setActive(false)
+        }
+        .help("Drag to resize Now Playing (double-click to reset)")
+        .accessibilityLabel("Resize Now Playing pane")
+    }
+
+    private var handleColor: Color {
+        if isDragging {
+            return colorScheme == .dark ? Color.white.opacity(0.60) : Color.black.opacity(0.45)
+        }
+        return colorScheme == .dark ? Color.white.opacity(0.32) : Color.black.opacity(0.24)
+    }
+}
+
+private enum MacResizeCursor {
+    private static var isPushed = false
+
+    static func setActive(_ active: Bool) {
+        guard active != isPushed else { return }
+        guard let cursorClass = NSClassFromString("NSCursor") as? NSObject.Type else { return }
+        let getter = NSSelectorFromString("resizeLeftRightCursor")
+        guard cursorClass.responds(to: getter),
+              let cursor = cursorClass.perform(getter)?.takeUnretainedValue() as? NSObject else { return }
+        if active {
+            let pushSel = NSSelectorFromString("push")
+            if cursor.responds(to: pushSel) {
+                _ = cursor.perform(pushSel)
+                isPushed = true
+            }
+        } else {
+            let popSel = NSSelectorFromString("pop")
+            if cursorClass.responds(to: popSel) {
+                _ = cursorClass.perform(popSel)
+            }
+            isPushed = false
+        }
+    }
+}
+#endif

@@ -21,6 +21,10 @@ struct ContentView: View {
     @State private var visitedTabs: Set<Int> = [0, AppRouter.shared.selectedTabIndex]
     @State private var isExpanded = false
     @AppStorage("macPlayerPaneVisible") private var isPlayerPaneVisible = true
+    #if targetEnvironment(macCatalyst)
+    @AppStorage("macPlayerPaneWidth") private var macPlayerPaneWidth: Double = Double(DesktopLayout.playerWidth)
+    @State private var isResizingPlayerPane = false
+    #endif
     @State private var isSidebarHidden = false
     @AppStorage("macSidebarAutoHide") private var autoHideSidebar = false
     @State private var isSidebarHovered = false
@@ -56,6 +60,21 @@ struct ContentView: View {
             let hasPlayer = shouldShowPodcastMiniPlayer || nowPlaying.isBarPresented
             let showsPlayerPane = supportsPlayerPane && isPlayerPaneVisible && hasPlayer
             let showsPlayerOverlay = !supportsPlayerPane && (isExpanded || podcastPlayer.isFullPlayerPresented)
+            let activeSidebarWidth: CGFloat = {
+                guard usesSidebar else {
+                    return (PlatformCapabilities.usesDesktopLayout && supportsSidebar) ? 72 : 0
+                }
+                return PlatformCapabilities.usesDesktopLayout
+                    ? DesktopLayout.sidebarWidth + 16
+                    : (proxy.size.width < 900 ? 172 : 200)
+            }()
+            #if targetEnvironment(macCatalyst)
+            let effectiveMacPlayerWidth = DesktopLayout.clampedPlayerWidth(
+                CGFloat(macPlayerPaneWidth),
+                windowWidth: proxy.size.width,
+                sidebarWidth: activeSidebarWidth
+            )
+            #endif
 
             HStack(spacing: 0) {
                 if usesSidebar {
@@ -160,9 +179,17 @@ struct ContentView: View {
                     }
                     .padding(.vertical, PlatformCapabilities.usesDesktopLayout ? 12 : 0)
                     .padding(.leading, PlatformCapabilities.usesDesktopLayout ? 10 : 0)
-                    .padding(.trailing, PlatformCapabilities.usesDesktopLayout ? (showsPlayerPane ? 2 : 12) : 0)
+                    .padding(.trailing, PlatformCapabilities.usesDesktopLayout ? (showsPlayerPane ? 0 : 12) : 0)
 
                 if showsPlayerPane {
+                    #if targetEnvironment(macCatalyst)
+                    MacPaneResizeHandle(
+                        width: $macPlayerPaneWidth,
+                        isDragging: $isResizingPlayerPane,
+                        windowWidth: proxy.size.width,
+                        sidebarWidth: activeSidebarWidth
+                    )
+                    #endif
                     playerPanel(
                         podcast: playerPaneShowsPodcast,
                         presentation: .sidebar,
@@ -172,10 +199,16 @@ struct ContentView: View {
                             }
                         }
                     )
-                    .frame(width: PlatformCapabilities.usesDesktopLayout ? DesktopLayout.playerWidth : min(390, max(328, proxy.size.width * 0.30)))
+                    #if targetEnvironment(macCatalyst)
+                    .frame(width: effectiveMacPlayerWidth)
+                    .padding(.vertical, 12)
+                    .padding(.trailing, 12)
+                    #else
+                    .frame(width: min(390, max(328, proxy.size.width * 0.30)))
                     .padding(.vertical, 12)
                     .padding(.leading, 8)
                     .padding(.trailing, 12)
+                    #endif
                     .transition(.move(edge: .trailing).combined(with: .opacity).combined(with: .scale(scale: 0.97, anchor: .trailing)))
                     .accessibilityIdentifier("ipad-now-playing-pane")
                 }
