@@ -59,7 +59,8 @@ Your music deserves more than basic play and pause buttons.
 
 - **Ad-Free Streaming** — Enjoy songs, music videos, and podcasts without commercial interruptions.
 - **High-Quality Sound** — Smooth, reliable playback, with automatic support for higher-quality streams when signed in with a YouTube Music Premium account.
-- **Background Playback** — Keep listening with full Lock Screen, Control Center, Live Activity, and Dynamic Island controls.
+- **Background Playback** — Keep listening with full Lock Screen, Control Center, Live Activity, and Dynamic Island controls, plus instant letterbox-trimmed square artwork and subtle ambient **3:4 Lock Screen canvases** on iOS 26+.
+- **Audio-Only Track Matching** — Prioritizes official audio-only tracks over music video uploads and automatically swaps video entries to their audio counterpart when available.
 - **Synced Lyrics & Pronunciation** — Apple Music-style synced lyrics where you can tap any line to jump right to it, complete with an adaptive glowing artwork background and automatic pronunciation guides under non-English lyrics so you can sing along easily.
 - **Equalizer & Device Profiles** — Customize your sound with a 10-band equalizer, volume boost, 23 built-in presets, custom presets, and separate saved sound profiles for your iPhone Speaker, Headphones, and Bluetooth devices—with automatic balancing so boosted bass or treble stays clear and distortion-free.
 - **Spatial Audio Modes** — Give your music a wider, more immersive feel with **Natural**, **Wide**, **3D**, and **Concert** modes.
@@ -94,7 +95,7 @@ Switching music apps shouldn't mean starting your library from scratch.
 - **YouTube Music Import** — Import playlists directly using their links.
 - **No Setup Needed for Most Playlists** — Import Spotify playlists with up to 100 tracks without needing extra credentials.
 - **Support for Larger Playlists** — Optionally add your own Spotify login credentials in Settings to import playlists larger than 100 tracks.
-- **Smart Song Matching** — Automatically matches each track by song title, artist, and details.
+- **Smart Song Matching** — Automatically matches each track by song title, artist, and duration, preferring official audio-only versions over music videos.
 
 Just paste a playlist link and let Audia do the rest.
 
@@ -110,7 +111,7 @@ Keep your listening order exactly how you like it.
 
 Internet connection? Optional.
 
-- **Offline Playback** — Download individual songs, full playlists in one tap, and podcast episodes for listening anywhere—saved in full original audio quality.
+- **Offline Playback** — Download individual songs, full playlists in one tap, and podcast episodes for listening anywhere—saved in full original audio quality using resilient chunked downloads with automatic retry and verification.
 - **Live Progress & Cancel** — Watch download progress per song or across a whole playlist, with instant stop and cancel controls.
 - **Automatic Downloads** — Automatically download songs you like and new podcast episodes.
 - **Wi-Fi Only Downloads** — Save mobile data by downloading only on Wi-Fi.
@@ -136,7 +137,10 @@ There's always something new to discover.
 
 Because the little details matter.
 
-- **Modern Glass Design** — Floating frosted-glass headers, tab bar, mini-player, and sheets tailored for both **Light** and **Dark** Mode.
+- **Modern Glass Design** — Floating frosted-glass headers, tab bar, mini-player, and sheets with **System / Light / Dark** appearance modes, including a warm alabaster light palette and crisp dark theme.
+- **Immersive Detail Views & Navigation** — Artwork-tinted headers on Album, Artist, and Playlist screens, plus persistent tabs and navigation stacks that stay right where you left off across minimize and relaunch.
+- **Story & Audio Sharing** — Share songs and lyrics to Instagram Stories with a live Apple Music-style swirling color mesh background, or share direct links and MP3 audio files.
+- **Dedicated Mac App** — Native Apple Silicon macOS experience with a desktop layout, full-screen player, and built-in update checks.
 - **Home & Lock Screen Widgets** — Interactive **Now Playing** and **Recently Played** widgets with album artwork in multiple sizes and styles.
 - **Open Links from Anywhere** — Open YouTube and YouTube Music links directly in Audia from Safari or the iOS Share menu.
 - **Audia Link Sharing** — Optionally share Audia web links that open songs, albums, playlists, artists, and Listen Together rooms directly in the app.
@@ -156,11 +160,12 @@ Your music is personal. Your listening experience should be too.
 
 ### Installation Options
 
-| Method | Description |
+| **Method** | **Description** |
 |---|---|
 | **AltStore** | Install and refresh apps using AltServer |
 | **SideStore** | Sideload apps directly from your device |
 | **Feather** | Manage and install signed IPA packages |
+| **macOS (Apple Silicon)** | Download `Audia-macOS-arm64.dmg` (or `.zip`) — ad-hoc signed, not notarized ([install guide](docs/MACOS_INSTALL.md)) |
 
 ### Add Audia as a Source
 
@@ -176,7 +181,7 @@ Prefer downloading manually?
   <img src=".github/assets/sideload-ipa-badge.png" alt="Sideload iOS & iPadOS IPA" width="264" height="56" />
 </a>
 
-Or head over to [**GitHub Releases**](https://github.com/Akshayykadam/Audia_iOS/releases) to browse all versions.
+Or head over to [**GitHub Releases**](https://github.com/Akshayykadam/Audia_iOS/releases) to browse all versions (latest: **v0.0.7**).
 
 ---
 

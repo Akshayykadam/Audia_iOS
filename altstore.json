@@ -25,6 +25,15 @@
       ],
       "versions": [
         {
+          "version": "0.0.7",
+          "buildVersion": "7",
+          "date": "2027-01-01T16:32:00Z",
+          "localizedDescription": "Audio-only track matching and automatic video → audio counterpart swapping, Light/Dark/System appearance modes with frosted glass polish, Apple Music–style animated Story sharing, faster Story MP4 export, instant Lock Screen square artwork with 3:4 ambient canvases (iOS 26+), persistent tab and navigation stacks, chunked resilient offline downloads, ~27s playback cutoff fix, and cleaner song rows.\n\n[Discord](https://discord.gg/QrMwZAfU97)",
+          "downloadURL": "https://github.com/Akshayykadam/Audia_iOS/releases/download/0.0.7/Audia.ipa",
+          "size": 31976558,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.0.5",
           "buildVersion": "5",
           "date": "2026-12-09T05:55:00Z",
