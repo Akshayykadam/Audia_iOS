@@ -6,14 +6,14 @@
 import Foundation
 import NaturalLanguage
 
-struct LyricLine: Identifiable, Equatable, Sendable {
+struct LyricLine: Identifiable, Equatable, Sendable, Codable {
     let id: Int
     let time: TimeInterval?
     let text: String
     var romanizedText: String?
 }
 
-struct LyricsResult: Equatable, Sendable {
+struct LyricsResult: Equatable, Sendable, Codable {
     var lines: [LyricLine]
     let isSynced: Bool
 }
@@ -24,9 +24,40 @@ actor LyricsService {
     private var cache: [String: LyricsResult] = [:]
     private var romanizationCache: [String: [Int: String]] = [:]
 
+    private var diskCacheDir: URL {
+        let dir = AudiaStorage.dataDirectory.appendingPathComponent("LyricsCache", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func diskURL(for videoId: String) -> URL {
+        let safe = videoId.replacingOccurrences(of: "[^A-Za-z0-9_-]", with: "_", options: .regularExpression)
+        return diskCacheDir.appendingPathComponent("\(safe).json")
+    }
+
+    private func loadFromDisk(videoId: String) -> LyricsResult? {
+        let url = diskURL(for: videoId)
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode(LyricsResult.self, from: data),
+              !decoded.lines.isEmpty else {
+            return nil
+        }
+        return decoded
+    }
+
+    private func saveToDisk(_ result: LyricsResult, videoId: String) {
+        let url = diskURL(for: videoId)
+        guard let data = try? JSONEncoder().encode(result) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
     func fetchLyrics(videoId: String, title: String, artist: String, duration: TimeInterval) async -> LyricsResult? {
         if let cached = cache[videoId] {
             return cached
+        }
+        if let diskCached = loadFromDisk(videoId: videoId) {
+            cache[videoId] = diskCached
+            return diskCached
         }
 
         let cleanTitle = cleanQueryTitle(title)
@@ -35,6 +66,7 @@ actor LyricsService {
         // 1. Exact match via LRCLIB /api/get
         if let result = await fetchLRCLibGet(title: cleanTitle, artist: cleanArtist, duration: duration) {
             cache[videoId] = result
+            saveToDisk(result, videoId: videoId)
             return result
         }
 
@@ -42,6 +74,7 @@ actor LyricsService {
         let query = [cleanArtist, cleanTitle].filter { !$0.isEmpty }.joined(separator: " ")
         if !query.isEmpty, let result = await fetchLRCLibSearch(query: query, targetDuration: duration) {
             cache[videoId] = result
+            saveToDisk(result, videoId: videoId)
             return result
         }
 
@@ -49,10 +82,41 @@ actor LyricsService {
         if !cleanTitle.isEmpty, cleanTitle != query,
            let result = await fetchLRCLibSearch(query: cleanTitle, targetDuration: duration) {
             cache[videoId] = result
+            saveToDisk(result, videoId: videoId)
             return result
         }
 
         return nil
+    }
+
+    /// Prefetches lyrics (and romanization when non-Latin) so downloaded tracks work offline.
+    func prefetchForOffline(videoId: String, title: String, artist: String, duration: TimeInterval) async {
+        guard let result = await fetchLyrics(videoId: videoId, title: title, artist: artist, duration: duration) else {
+            return
+        }
+        let romanizedLines = await romanizeLines(videoId: videoId, lines: result.lines)
+        if romanizedLines != result.lines {
+            let enriched = LyricsResult(lines: romanizedLines, isSynced: result.isSynced)
+            cache[videoId] = enriched
+            saveToDisk(enriched, videoId: videoId)
+        }
+    }
+
+    func removeCachedLyrics(for videoId: String) {
+        cache.removeValue(forKey: videoId)
+        romanizationCache.removeValue(forKey: videoId)
+        try? FileManager.default.removeItem(at: diskURL(for: videoId))
+    }
+
+    func cachedLyricsByteCount() -> Int64 {
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: diskCacheDir,
+            includingPropertiesForKeys: [.fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else { return 0 }
+        return files.reduce(0) { sum, url in
+            sum + Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
     }
 
     func romanizeLines(videoId: String, lines: [LyricLine]) async -> [LyricLine] {
@@ -112,11 +176,17 @@ actor LyricsService {
         }
 
         romanizationCache[videoId] = map
-        return lines.map { line in
+        let enrichedLines = lines.map { line in
             var copy = line
             copy.romanizedText = map[line.id]
             return copy
         }
+        if let existing = cache[videoId], existing.lines.count == enrichedLines.count {
+            let updated = LyricsResult(lines: enrichedLines, isSynced: existing.isSynced)
+            cache[videoId] = updated
+            saveToDisk(updated, videoId: videoId)
+        }
+        return enrichedLines
     }
 
     private func fetchGoogleRomanizationChunk(_ chunk: [LyricLine]) async -> [String]? {

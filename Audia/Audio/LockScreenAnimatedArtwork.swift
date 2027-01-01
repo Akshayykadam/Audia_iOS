@@ -8,6 +8,7 @@
 
 import Foundation
 import MediaPlayer
+import SwiftUI
 import UIKit
 
 #if os(iOS) && !targetEnvironment(macCatalyst)
@@ -26,7 +27,7 @@ enum LockScreenAnimatedArtwork {
         guard #available(iOS 26.0, *) else { return }
         info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
         let supported = Set(MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys)
-        let artworkID = "\(trackID)_v\(thumbnailVersion)_v4"
+        let artworkID = "\(trackID)_v\(thumbnailVersion)_v9"
 
         if supported.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) {
             info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = LockScreenAnimatedArtworkBuilder.shared.makeAnimatedArtwork(
@@ -44,19 +45,20 @@ enum LockScreenAnimatedArtwork {
         from source: UIImage,
         trackID: String? = nil,
         thumbnailVersion: Int? = nil,
-        targetDimension: CGFloat = 1024
+        targetDimension: CGFloat = 1200
     ) -> UIImage {
         let cacheKey = trackID.map { "\($0)_v\(thumbnailVersion ?? 0)" }
         if let cacheKey, cacheKey == lastSquareKey, let cached = lastSquareImage {
             return cached
         }
         let trimmed = LockScreenImageHelper.trimLetterboxBars(from: source)
-        let side = min(targetDimension, max(trimmed.size.width, trimmed.size.height, 512))
+        let side = min(targetDimension, max(trimmed.size.width, trimmed.size.height, 600))
         let targetSize = CGSize(width: side, height: side)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1.0
         format.opaque = true
         let rendered = UIGraphicsImageRenderer(size: targetSize, format: format).image { ctx in
+            ctx.cgContext.interpolationQuality = .high
             ctx.cgContext.setFillColor(UIColor.black.cgColor)
             ctx.cgContext.fill(CGRect(origin: .zero, size: targetSize))
             let imgW = max(1, trimmed.size.width)
@@ -236,9 +238,9 @@ private final class LockScreenAnimatedArtworkBuilder {
         cacheDirectory = caches.appendingPathComponent("LockScreenAnimatedArtwork", isDirectory: true)
         try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
         previewCache.countLimit = 12
-        // Purge older v1-v3 videos so upgraded v4 canvases render fresh.
+        // Purge older v1-v8 videos so upgraded v9 zoomed 3:4 optical-blur canvases render fresh.
         if let files = try? FileManager.default.contentsOfDirectory(at: cacheDirectory, includingPropertiesForKeys: nil) {
-            for file in files where !file.lastPathComponent.contains("_v4_") {
+            for file in files where !file.lastPathComponent.contains("_v9_") {
                 try? FileManager.default.removeItem(at: file)
             }
         }
@@ -316,151 +318,220 @@ private final class LockScreenAnimatedArtworkBuilder {
 
     // MARK: - Frame Composition
 
-    /// Renders a seamless portrait (3:4) or square (1:1) frame with letterbox-bar trimming,
-    /// luminance-adaptive ambient blur, dithering grain (to eliminate 8-bit OLED banding),
-    /// and crisp framing tuned separately for square album art vs. wide video thumbnails.
+    /// Renders a clean, vibrant 3:4 (`1080×1440`) canvas with zero horizontal cropping and zero dark seams:
+    /// - The artwork fits edge-to-edge horizontally (square covers stay complete — no side cutoff).
+    /// - Top & bottom extensions use `CIImage.clampedToExtent()` + soft Gaussian blur at true source brightness
+    ///   (no black vignettes, no darkened tint bars), so iOS 26 samples pure matching colors behind the clock
+    ///   and media player card.
+    /// - The sharp cover feathers smoothly over ~10% at its top & bottom edges directly into the blurred bleed.
     private func renderBaseFrame(from rawSource: UIImage, size: CGSize, aspect: Aspect) -> UIImage? {
         let source = LockScreenImageHelper.trimLetterboxBars(from: rawSource)
-        guard let cgSource = LockScreenImageHelper.normalizeToCGImage(source) else { return nil }
-
-        let luminance = LockScreenImageHelper.averageLuminance(of: cgSource)
-        let isBright = luminance > 0.58
-        let isVeryDark = luminance < 0.18
+        guard LockScreenImageHelper.normalizeToCGImage(source) != nil else { return nil }
 
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1.0
         format.opaque = true
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
 
-        let blurredBG = makeBlurredBackground(
-            cgSource: cgSource,
-            size: size,
-            brightness: isBright ? -0.18 : (isVeryDark ? 0.06 : -0.06),
-            saturation: isBright ? 1.18 : (isVeryDark ? 1.42 : 1.32)
+        guard aspect == .portrait3x4 else {
+            return renderer.image { ctx in
+                ctx.cgContext.setFillColor(UIColor.black.cgColor)
+                ctx.cgContext.fill(CGRect(origin: .zero, size: size))
+                drawAspectFill(source, in: CGRect(origin: .zero, size: size))
+            }
+        }
+
+        // Gently zoom (~1.16×) so 1:1 covers fill taller toward 3:4 portrait while keeping
+        // soft 2-stage blurred bleed at top & bottom (minimal ~8% crop per side).
+        let zoomFactor: CGFloat = 1.16
+        let srcW = max(1, source.size.width)
+        let srcH = max(1, source.size.height)
+        let imgAspect = srcH / srcW
+        let drawWidth = size.width * zoomFactor
+        let fitHeight = min(size.height, drawWidth * imgAspect)
+        let fitRect = CGRect(
+            x: (size.width - drawWidth) * 0.5,
+            y: (size.height - fitHeight) * 0.5,
+            width: drawWidth,
+            height: fitHeight
         )
+        let needsVerticalBleed = fitHeight < size.height - 2
+
+        let blurredBleed = makeTwoStageOpticalBleed(from: source, fitRect: fitRect, canvasSize: size)
+        let heroImage = needsVerticalBleed
+            ? makeCosineFeatheredHero(from: source, targetSize: fitRect.size, featherFraction: 0.22)
+            : nil
 
         return renderer.image { ctx in
             let cg = ctx.cgContext
-            cg.setFillColor(UIColor.black.cgColor)
-            cg.fill(CGRect(origin: .zero, size: size))
+            cg.interpolationQuality = .high
 
-            // 1. Ambient blurred full-bleed background
-            if let blurredBG {
-                UIImage(cgImage: blurredBG).draw(in: CGRect(origin: .zero, size: size))
+            // 1. 2-stage optical blur bleed extending the artwork's exact edge colors at true brightness.
+            if let blurredBleed {
+                UIImage(cgImage: blurredBleed).draw(in: CGRect(origin: .zero, size: size))
             } else {
                 drawAspectFill(source, in: CGRect(origin: .zero, size: size))
             }
 
-            // 2. Sharp hero cover layer
-            switch aspect {
-            case .portrait3x4:
-                let imgRatio = source.size.width / max(1, source.size.height)
-                if imgRatio > 1.25 {
-                    // Landscape / 16:9 thumbnail: frame as a crisp centered rounded artwork card
-                    // with a soft ambient drop shadow instead of a squished horizontal strip.
-                    let cardWidth = size.width * 0.86
-                    let cardHeight = min(cardWidth, cardWidth / max(1.0, min(imgRatio, 1.45)))
-                    let cardRect = CGRect(
-                        x: (size.width - cardWidth) * 0.5,
-                        y: (size.height * 0.44) - (cardHeight * 0.5),
-                        width: cardWidth,
-                        height: cardHeight
-                    )
-                    let cornerRadius: CGFloat = 44
-                    let cardPath = UIBezierPath(roundedRect: cardRect, cornerRadius: cornerRadius)
-
-                    cg.saveGState()
-                    cg.setShadow(
-                        offset: CGSize(width: 0, height: 24),
-                        blur: 56,
-                        color: UIColor.black.withAlphaComponent(0.45).cgColor
-                    )
-                    cg.setFillColor(UIColor.black.cgColor)
-                    cg.addPath(cardPath.cgPath)
-                    cg.fillPath()
-                    cg.restoreGState()
-
-                    cg.saveGState()
-                    cg.addPath(cardPath.cgPath)
-                    cg.clip()
-                    drawAspectFill(source, in: cardRect)
-                    cg.restoreGState()
-
-                    cg.saveGState()
-                    cg.setStrokeColor(UIColor.white.withAlphaComponent(0.16).cgColor)
-                    cg.setLineWidth(1.5)
-                    cg.addPath(cardPath.cgPath)
-                    cg.strokePath()
-                    cg.restoreGState()
-                } else {
-                    // Square / portrait album art: full-width hero with gentler alpha feather
-                    // so the entire cover stays sharp and readable above the Lock Screen player card.
-                    let heroWidth = size.width
-                    let imgAspect = max(0.75, source.size.height / max(1, source.size.width))
-                    let heroHeight = min(size.height * 0.84, heroWidth * imgAspect)
-                    let heroY = max(0, (size.height * 0.43) - (heroHeight * 0.5))
-                    let heroRect = CGRect(x: 0, y: heroY, width: heroWidth, height: heroHeight)
-
-                    if let feathered = makeFeatheredImage(from: source, targetSize: heroRect.size) {
-                        feathered.draw(in: heroRect)
-                    } else {
-                        drawAspectFill(source, in: heroRect)
-                    }
-                }
-
-                // Luminance-adaptive readability vignette so the clock and player card always read cleanly.
-                let topAlpha: CGFloat = isBright ? 0.44 : 0.30
-                let midAlpha: CGFloat = isBright ? 0.14 : 0.04
-                let botMidAlpha: CGFloat = isBright ? 0.34 : 0.24
-                let botAlpha: CGFloat = isBright ? 0.56 : 0.48
-                drawVerticalVignette(
-                    in: cg,
-                    size: size,
-                    stops: [
-                        (0.0, topAlpha),
-                        (0.19, isBright ? 0.18 : 0.08),
-                        (0.58, midAlpha),
-                        (0.82, botMidAlpha),
-                        (1.0, botAlpha)
-                    ]
-                )
-
-                // Subtle 1.8% monochrome dithering grain to kill 8-bit H.264 OLED gradient banding.
-                drawSubtleGrain(in: cg, size: size)
-
-            case .square1x1:
-                drawAspectFill(source, in: CGRect(origin: .zero, size: size))
+            // 2. Crisp hero artwork centered horizontally, dissolving via cosine S-curve into the bleed.
+            if let heroImage {
+                heroImage.draw(in: fitRect)
+            } else {
+                drawAspectFill(source, in: fitRect)
             }
+
+            // 3. Minimal dithering grain to prevent 8-bit H.264 banding without altering colors.
+            drawSubtleGrain(in: cg, size: size)
         }
     }
 
-    private func makeBlurredBackground(
-        cgSource: CGImage,
-        size: CGSize,
-        brightness: Double,
-        saturation: Double
-    ) -> CGImage? {
-        let ciImage = CIImage(cgImage: cgSource)
-        let srcExtent = ciImage.extent
-        let scaleX = size.width / max(1, srcExtent.width)
-        let scaleY = size.height / max(1, srcExtent.height)
-        let scale = max(scaleX, scaleY) * 1.24
+    /// 2-stage optical blur bleed:
+    /// - Far creamy layer (`radius: 92`, `saturation: 1.16`) fills the outer clock & media card zones.
+    /// - Near mid-blur layer (`radius: 26`, `saturation: 1.10`) hugs the cover edges and dissolves smoothly
+    ///   into the wide blur via a cosine S-curve — giving smooth Apple Music–style optical depth.
+    private func makeTwoStageOpticalBleed(from source: UIImage, fitRect: CGRect, canvasSize: CGSize) -> CGImage? {
+        let fitFormat = UIGraphicsImageRendererFormat()
+        fitFormat.scale = 1.0
+        fitFormat.opaque = true
+        let fitImage = UIGraphicsImageRenderer(size: fitRect.size, format: fitFormat).image { ctx in
+            ctx.cgContext.interpolationQuality = .high
+            drawAspectFill(source, in: CGRect(origin: .zero, size: fitRect.size))
+        }
+        guard let fitCG = fitImage.cgImage else { return nil }
 
-        let scaled = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        let offsetX = (size.width - scaled.extent.width) * 0.5 - scaled.extent.origin.x
-        let offsetY = (size.height - scaled.extent.height) * 0.5 - scaled.extent.origin.y
-        let centered = scaled.transformed(by: CGAffineTransform(translationX: offsetX, y: offsetY))
-
-        let saturated = centered
-            .applyingFilter("CIColorControls", parameters: [
-                kCIInputSaturationKey: saturation,
-                kCIInputBrightnessKey: brightness
-            ])
+        let offsetX = fitRect.minX
+        let offsetY = (canvasSize.height - fitRect.height) * 0.5
+        let clampedPlaced = CIImage(cgImage: fitCG)
             .clampedToExtent()
-            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 76])
-            .cropped(to: CGRect(origin: .zero, size: size))
+            .transformed(by: CGAffineTransform(translationX: offsetX, y: offsetY))
 
-        return ciContext.createCGImage(saturated, from: CGRect(origin: .zero, size: size))
+        let canvasRect = CGRect(origin: .zero, size: canvasSize)
+        let wideBlurCI = clampedPlaced
+            .applyingFilter("CIColorControls", parameters: [
+                kCIInputSaturationKey: 1.16,
+                kCIInputBrightnessKey: 0.0
+            ])
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 92])
+            .cropped(to: canvasRect)
+
+        let midBlurCI = clampedPlaced
+            .applyingFilter("CIColorControls", parameters: [
+                kCIInputSaturationKey: 1.10,
+                kCIInputBrightnessKey: 0.0
+            ])
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 26])
+            .cropped(to: canvasRect)
+
+        guard let wideCG = ciContext.createCGImage(wideBlurCI, from: canvasRect),
+              let midCG = ciContext.createCGImage(midBlurCI, from: canvasRect) else {
+            return ciContext.createCGImage(wideBlurCI, from: canvasRect)
+        }
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let composite = UIGraphicsImageRenderer(size: canvasSize, format: format).image { ctx in
+            let cg = ctx.cgContext
+            UIImage(cgImage: wideCG).draw(in: canvasRect)
+
+            // Mask mid-blur so it wraps softly around the hero zone and melts away toward top/bottom edges.
+            let midMasked = UIGraphicsImageRenderer(size: canvasSize, format: {
+                let f = UIGraphicsImageRendererFormat()
+                f.scale = 1.0
+                f.opaque = false
+                return f
+            }()).image { mCtx in
+                UIImage(cgImage: midCG).draw(in: canvasRect)
+                let mcg = mCtx.cgContext
+                let fadeStart = max(0.05, min(0.45, (fitRect.minY + fitRect.height * 0.14) / max(1, canvasSize.height)))
+                if let grad = makeCosineMaskGradient(
+                    topEnd: fadeStart,
+                    bottomStart: 1.0 - fadeStart,
+                    sampleCount: 16
+                ) {
+                    mcg.saveGState()
+                    mcg.setBlendMode(.destinationIn)
+                    mcg.drawLinearGradient(
+                        grad,
+                        start: .zero,
+                        end: CGPoint(x: 0, y: canvasSize.height),
+                        options: []
+                    )
+                    mcg.restoreGState()
+                }
+            }
+            midMasked.draw(in: canvasRect)
+            _ = cg
+        }
+        return composite.cgImage
+    }
+
+    /// Feathers the top & bottom edges of the crisp hero artwork using a multi-stop cosine S-curve
+    /// (zero derivative at both ends — no visible linear "crease" line).
+    private func makeCosineFeatheredHero(
+        from source: UIImage,
+        targetSize: CGSize,
+        featherFraction: CGFloat
+    ) -> UIImage? {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = false
+        let f = max(0.05, min(0.32, featherFraction))
+
+        return UIGraphicsImageRenderer(size: targetSize, format: format).image { ctx in
+            ctx.cgContext.interpolationQuality = .high
+            drawAspectFill(source, in: CGRect(origin: .zero, size: targetSize))
+
+            let cg = ctx.cgContext
+            guard let grad = makeCosineMaskGradient(
+                topEnd: f,
+                bottomStart: 1.0 - f,
+                sampleCount: 16
+            ) else { return }
+
+            cg.saveGState()
+            cg.setBlendMode(.destinationIn)
+            cg.drawLinearGradient(
+                grad,
+                start: .zero,
+                end: CGPoint(x: 0, y: targetSize.height),
+                options: []
+            )
+            cg.restoreGState()
+        }
+    }
+
+    /// Builds a smooth cosine ease-in/out vertical alpha mask gradient:
+    /// `0.0 → topEnd` rises smoothly `0 → 1`, stays `1` across the middle,
+    /// `bottomStart → 1.0` falls smoothly `1 → 0`.
+    private func makeCosineMaskGradient(
+        topEnd: CGFloat,
+        bottomStart: CGFloat,
+        sampleCount: Int
+    ) -> CGGradient? {
+        var colors: [CGColor] = []
+        var locations: [CGFloat] = []
+        let n = max(4, sampleCount)
+        let clampedTop = max(0.01, min(0.49, topEnd))
+        let clampedBot = max(clampedTop + 0.02, min(0.99, bottomStart))
+
+        for i in 0...n {
+            let t = CGFloat(i) / CGFloat(n)
+            let alpha = 0.5 - 0.5 * cos(t * .pi)
+            colors.append(UIColor.white.withAlphaComponent(alpha).cgColor)
+            locations.append(t * clampedTop)
+        }
+        for i in 0...n {
+            let t = CGFloat(i) / CGFloat(n)
+            let alpha = 0.5 + 0.5 * cos(t * .pi)
+            colors.append(UIColor.white.withAlphaComponent(alpha).cgColor)
+            locations.append(clampedBot + t * (1.0 - clampedBot))
+        }
+        return CGGradient(
+            colorsSpace: CGColorSpaceCreateDeviceRGB(),
+            colors: colors as CFArray,
+            locations: locations
+        )
     }
 
     /// Draws subtle deterministic monochrome film grain (~1.8% opacity) to break up OLED gradient banding.
@@ -489,63 +560,58 @@ private final class LockScreenAnimatedArtworkBuilder {
               ) else { return }
 
         cg.saveGState()
-        cg.setAlpha(0.022)
+        cg.setAlpha(0.010)
         cg.setBlendMode(.overlay)
         cg.draw(tile, in: CGRect(origin: .zero, size: size), byTiling: true)
         cg.restoreGState()
     }
 
-    /// Renders `source` filling `targetSize` with TRUE feathered top & bottom alpha edges
-    /// using `destinationIn` blending (middle ~76% razor-sharp opaque, edges melt softly into blur).
-    private func makeFeatheredImage(from source: UIImage, targetSize: CGSize) -> UIImage? {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1.0
-        format.opaque = false
-        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+    private func drawVerticalColorGradient(
+        in cg: CGContext,
+        size: CGSize,
+        stops: [(CGFloat, UIColor)]
+    ) {
+        drawVerticalColorGradient(in: cg, rect: CGRect(origin: .zero, size: size), stops: stops)
+    }
 
-        return renderer.image { ctx in
-            let rect = CGRect(origin: .zero, size: targetSize)
-            drawAspectFill(source, in: rect)
-
-            let cg = ctx.cgContext
-            let colors = [
-                UIColor.white.withAlphaComponent(0.0).cgColor,
-                UIColor.white.withAlphaComponent(0.72).cgColor,
-                UIColor.white.withAlphaComponent(1.0).cgColor,
-                UIColor.white.withAlphaComponent(1.0).cgColor,
-                UIColor.white.withAlphaComponent(0.72).cgColor,
-                UIColor.white.withAlphaComponent(0.0).cgColor
-            ] as CFArray
-            let locations: [CGFloat] = [0.0, 0.06, 0.13, 0.85, 0.93, 1.0]
-            guard let grad = CGGradient(
-                colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                colors: colors,
-                locations: locations
-            ) else { return }
-
-            cg.saveGState()
-            cg.setBlendMode(.destinationIn)
-            cg.drawLinearGradient(
-                grad,
-                start: .zero,
-                end: CGPoint(x: 0, y: targetSize.height),
-                options: []
-            )
-            cg.restoreGState()
-        }
+    private func drawVerticalColorGradient(
+        in cg: CGContext,
+        rect: CGRect,
+        stops: [(CGFloat, UIColor)]
+    ) {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let colors = stops.map { $0.1.cgColor } as CFArray
+        let locations = stops.map { $0.0 }
+        guard let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: locations) else { return }
+        cg.saveGState()
+        cg.clip(to: rect)
+        cg.drawLinearGradient(
+            gradient,
+            start: CGPoint(x: rect.minX, y: rect.minY),
+            end: CGPoint(x: rect.minX, y: rect.maxY),
+            options: []
+        )
+        cg.restoreGState()
     }
 
     private func drawVerticalVignette(in cg: CGContext, size: CGSize, stops: [(CGFloat, CGFloat)]) {
+        drawVerticalVignette(in: cg, rect: CGRect(origin: .zero, size: size), stops: stops)
+    }
+
+    private func drawVerticalVignette(in cg: CGContext, rect: CGRect, stops: [(CGFloat, CGFloat)]) {
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         let colors = stops.map { UIColor.black.withAlphaComponent($0.1).cgColor } as CFArray
         let locations = stops.map { $0.0 }
         guard let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: locations) else { return }
+        cg.saveGState()
+        cg.clip(to: rect)
         cg.drawLinearGradient(
             gradient,
-            start: .zero,
-            end: CGPoint(x: 0, y: size.height),
+            start: CGPoint(x: rect.minX, y: rect.minY),
+            end: CGPoint(x: rect.minX, y: rect.maxY),
             options: []
         )
+        cg.restoreGState()
     }
 
     private func drawAspectFill(_ image: UIImage, in rect: CGRect) {

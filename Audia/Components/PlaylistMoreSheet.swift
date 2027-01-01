@@ -81,12 +81,26 @@ struct PlaylistMenuActionsView: View {
 
             Divider()
 
-            Button {
-                if let shareUrl = URL.playlistShareURL(id: playlist.playlistId) {
-                    presentShareSheet(items: [shareUrl])
-                } else {
-                    presentShareSheet(items: [playlist.title])
+            Menu {
+                Button {
+                    PlaylistShareService.presentLinkShare(
+                        playlistId: playlist.playlistId,
+                        title: playlist.title,
+                        songs: playlist.songs
+                    )
+                } label: {
+                    Label("Share Link", systemImage: "link")
                 }
+
+                Button {
+                    PlaylistShareService.presentFileShare(
+                        title: playlist.title,
+                        songs: playlist.songs
+                    )
+                } label: {
+                    Label("Export Playlist File", systemImage: "doc.badge.arrow.up")
+                }
+                .disabled(playlist.songs.isEmpty)
             } label: {
                 Label("Share", systemImage: "square.and.arrow.up")
             }
@@ -175,12 +189,33 @@ struct PlaylistMoreSheet: View {
                 }
                 Divider()
                 MenuRow(
-                    icon: "square.and.arrow.up",
-                    title: "Share",
-                    subtitle: "Share this playlist with others"
+                    icon: "link",
+                    title: "Share Link",
+                    subtitle: PlaylistShareService.shareLinkSubtitle(
+                        playlistId: playlist.playlistId,
+                        songs: playlist.songs
+                    )
                 ) {
-                    share()
-                    dismiss()
+                    PlaylistShareService.presentLinkShare(
+                        playlistId: playlist.playlistId,
+                        title: playlist.title,
+                        songs: playlist.songs,
+                        afterDismiss: { dismiss() }
+                    )
+                }
+                if !playlist.songs.isEmpty {
+                    Divider()
+                    MenuRow(
+                        icon: "doc.badge.arrow.up",
+                        title: "Export Playlist File",
+                        subtitle: "Shareable .json file (unlimited songs)"
+                    ) {
+                        PlaylistShareService.presentFileShare(
+                            title: playlist.title,
+                            songs: playlist.songs,
+                            afterDismiss: { dismiss() }
+                        )
+                    }
                 }
                 if let onDelete {
                     Divider()
@@ -227,12 +262,6 @@ struct PlaylistMoreSheet: View {
         let np = NowPlaying.shared
         np.queueSongs.append(contentsOf: playlist.songs)
         np.persistQueueState()
-    }
-
-    private func share() {
-        guard let url = URL.playlistShareURL(id: playlist.playlistId) else { return }
-        presentShareSheet(items: [url])
-        dismiss()
     }
 
     private func deleteAllDownloads() {

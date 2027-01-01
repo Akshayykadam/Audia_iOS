@@ -35,9 +35,11 @@ struct PlayerMenuSheet: View {
     @State private var isResolvingAlbum = false
     @StateObject private var volumeObserver = SystemVolumeObserver()
     @ObservedObject private var downloadManager = DownloadManager.shared
+    @ObservedObject private var sleepTimer = MusicSleepTimer.shared
+    @State private var showSleepTimerDialog = false
 
     var body: some View {
-        SheetChrome(detents: [.height(390)]) {
+        SheetChrome(detents: [.height(448)]) {
             Group {
                 // Top 3 action boxes: Save, Download, Share
                 topActionBoxes
@@ -89,6 +91,17 @@ struct PlayerMenuSheet: View {
                             SyncPlayManager.shared.isModalPresented = true
                         }
                     }
+
+                    Divider()
+
+                    // 6. Sleep Timer
+                    MenuRow(
+                        icon: sleepTimer.isActive ? "moon.zzz.fill" : "moon.zzz",
+                        title: "Sleep Timer",
+                        subtitle: sleepTimer.menuSubtitle
+                    ) {
+                        showSleepTimerDialog = true
+                    }
                 }
             }
             .navigationDestination(for: Destination.self) { dest in
@@ -112,6 +125,14 @@ struct PlayerMenuSheet: View {
         }
         .sheet(isPresented: $showStoryShareSheet) {
             ShareSongSheet(song: song)
+        }
+        .confirmationDialog("Sleep Timer", isPresented: $showSleepTimerDialog, titleVisibility: .visible) {
+            ForEach(MusicSleepTimer.Option.allCases) { opt in
+                Button(opt == sleepTimer.option ? "✓ \(opt.label)" : opt.label) {
+                    Haptics.selection()
+                    sleepTimer.set(opt)
+                }
+            }
         }
         .confirmationDialog("Share", isPresented: $showShareDialog, titleVisibility: .visible) {
             Button("Share Story / Card") {

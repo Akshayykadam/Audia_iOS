@@ -27,10 +27,10 @@
         {
           "version": "0.0.7",
           "buildVersion": "7",
-          "date": "2027-01-01T16:32:00Z",
-          "localizedDescription": "Audio-only track matching and automatic video → audio counterpart swapping, Light/Dark/System appearance modes with frosted glass polish, Apple Music–style animated Story sharing, faster Story MP4 export, instant Lock Screen square artwork with 3:4 ambient canvases (iOS 26+), persistent tab and navigation stacks, chunked resilient offline downloads, ~27s playback cutoff fix, and cleaner song rows.\n\n[Discord](https://discord.gg/QrMwZAfU97)",
+          "date": "2027-01-01T19:30:00Z",
+          "localizedDescription": "Audio-only track matching and video → audio swap, Light/Dark/System appearance with frosted glass & mini player fixes, playlist sharing (instant YouTube Music links + .audia-playlist.json file export/import), Music Sleep Timer, Listening Recap stats & share card (dark mode & accuracy fixes), Siri/App Intents, Smart Auto-Cache, Queue History, Local Audio Import, Offline Lyric Caching, Two-Way JSON Backup/Restore, Mac drag-and-drop playlists/queue & resizable player pane, bit-exact stereo Opus playback fixes, and seamless edge-matched 3:4 Lock Screen artwork.\n\n[Discord](https://discord.gg/QrMwZAfU97)",
           "downloadURL": "https://github.com/Akshayykadam/Audia_iOS/releases/download/0.0.7/Audia.ipa",
-          "size": 31976558,
+          "size": 32121565,
           "minOSVersion": "16.0"
         },
         {

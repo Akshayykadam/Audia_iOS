@@ -48,6 +48,7 @@ struct QueueView<ProgressSlider: View>: View {
     var isVideoMode: Bool = false
 
     @State private var playlistSheetSong: SongItem?
+    @State private var showPreviouslyPlayed = false
 
     private var adaptiveButtonTint: Color {
         if np.videoId != nil, let primary = np.dominantColors.first, primary != Color.black {
@@ -111,6 +112,9 @@ struct QueueView<ProgressSlider: View>: View {
             )
 
             List {
+                if !isSyncGuest && !previousSongs.isEmpty {
+                    previouslyPlayedSection
+                }
                 if isSyncGuest {
                     if syncQueueTracks.isEmpty {
                         emptyUpcomingView
@@ -412,6 +416,59 @@ struct QueueView<ProgressSlider: View>: View {
     private var upcomingSongs: [SongItem] {
         guard np.queueSongs.indices.contains(np.queueIndex + 1) else { return [] }
         return Array(np.queueSongs[(np.queueIndex + 1)...])
+    }
+
+    private var previousSongs: [(actualIndex: Int, song: SongItem)] {
+        guard np.queueIndex > 0, !np.queueSongs.isEmpty else { return [] }
+        let upper = min(np.queueIndex, np.queueSongs.count)
+        let start = max(0, upper - 30)
+        return (start..<upper).reversed().map { ($0, np.queueSongs[$0]) }
+    }
+
+    @ViewBuilder
+    private var previouslyPlayedSection: some View {
+        Button {
+            Haptics.selection()
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                showPreviouslyPlayed.toggle()
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("Previously Played")
+                    .font(.satoshi(size: 13, weight: .bold))
+                Text("(\(previousSongs.count))")
+                    .font(.satoshi(size: 12, weight: .medium))
+                    .foregroundStyle(Color.primary.opacity(0.5))
+                Spacer()
+                Image(systemName: showPreviouslyPlayed ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Color.primary.opacity(0.55))
+            }
+            .foregroundStyle(Color.primary.opacity(0.75))
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+
+        if showPreviouslyPlayed {
+            ForEach(previousSongs, id: \.actualIndex) { entry in
+                Button {
+                    playSong(at: entry.actualIndex)
+                } label: {
+                    QueueSongRow(song: entry.song, isPlayed: true, showDragHandle: false)
+                }
+                .buttonStyle(.plain)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+        }
     }
 
     private func syncGuestRow(track: SyncTrack, index: Int) -> some View {

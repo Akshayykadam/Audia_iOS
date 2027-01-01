@@ -474,7 +474,9 @@ enum AudiaStreamResolver: Sendable {
         let qualityScore = qualityRank(format.audioQuality) * 10_000
         let channels = format.audioChannels ?? 2
         let channelScore = (channels == 2 ? 2 : 1) * 1_000
-        let codecScore = (format.isOpus ? 2 : (format.isAAC ? 1 : 0)) * 100
+        // Modest +12 kbps-equivalent tiebreaker for Opus so a low-bitrate Opus (e.g. 111 kbps)
+        // never beats a significantly higher-bitrate AAC (e.g. 129 kbps).
+        let codecScore = format.isOpus ? 12 : (format.isAAC ? 0 : -10)
         let bitrateScore = format.effectiveBitrate / 1000
         return qualityScore + channelScore + codecScore + bitrateScore
     }

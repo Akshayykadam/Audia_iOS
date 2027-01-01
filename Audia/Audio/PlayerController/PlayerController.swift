@@ -1296,13 +1296,22 @@ extension PlayerController {
             if session.preferredSampleRate != 48_000 {
                 try? session.setPreferredSampleRate(48_000)
             }
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            if session.maximumOutputNumberOfChannels >= 2 && session.preferredOutputNumberOfChannels != 2 {
+                try? session.setPreferredOutputNumberOfChannels(2)
+            }
+            #endif
             if session.category != .playback
                 || session.mode != .default
                 || session.routeSharingPolicy != .longFormAudio {
                 let prevMode = session.mode.rawValue
                 do {
                     try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
-                    Log.player.debug("AudioSession asserted: category=.playback mode=.default policy=.longFormAudio (was mode=\(prevMode))")
+                    let port = session.currentRoute.outputs.first?.portType.rawValue ?? "none"
+                    Log.player.debug(
+                        "AudioSession asserted: category=.playback mode=.default policy=.longFormAudio " +
+                        "(was mode=\(prevMode)) port=\(port) ch=\(session.outputNumberOfChannels)/\(session.maximumOutputNumberOfChannels) sr=\(Int(session.sampleRate))"
+                    )
                 } catch {
                     // Route-sharing policy changes can fail while RemoteIO is actively running;
                     // still force mode=.default so iOS does not stay in moviePlayback tuning.
@@ -1420,8 +1429,18 @@ extension PlayerController {
         }
         if reason == .newDeviceAvailable || reason == .oldDeviceUnavailable || reason == .override {
             Task { @MainActor in
+                let session = AVAudioSession.sharedInstance()
+                let port = session.currentRoute.outputs.first?.portType.rawValue ?? "none"
+                Log.player.info(
+                    "ROUTE_CHANGE_DETAIL reason=\(reason.rawValue) port=\(port) " +
+                    "ch=\(session.outputNumberOfChannels)/\(session.maximumOutputNumberOfChannels) " +
+                    "sr=\(Int(session.sampleRate)) mode=\(session.mode.rawValue)"
+                )
                 if self.desiredPlaying || self.playState.value == .playing {
                     self.assertAudioSession()
+                }
+                if self.useNativeAudio {
+                    self.audioEngine.logRouteDiagnostics(context: "routeChange")
                 }
                 let targetRate = Self.preferredOutputSampleRate()
                 self.withMpv { mpv in

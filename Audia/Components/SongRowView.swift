@@ -271,6 +271,7 @@ struct SongRowView: View {
         .padding(.horizontal, DesignTokens.screenHPadding)
         .padding(.vertical, 8)
         .contentShape(Rectangle())
+        .macSongDraggable(song)
         .onTapGesture {
             Haptics.playTrack()
             onTap()

@@ -18,6 +18,7 @@ actor PlaybackStateService {
     private var isTracking = false
     private var isPaused = false
     private var hasRecordedPlayback = false
+    private var recordedEventId: Int64?
     private var periodicCheckTask: Task<Void, Never>?
     private var bankedPlayTimeMs: Int64 = 0
 
@@ -30,6 +31,7 @@ actor PlaybackStateService {
         isTracking = true
         isPaused = false
         hasRecordedPlayback = false
+        recordedEventId = nil
         bankedPlayTimeMs = 0
         Log.playbackState.debug("Started tracking videoId=\(videoId)")
 
@@ -135,6 +137,14 @@ actor PlaybackStateService {
         do {
             await ensureSongEntity(videoId: videoId)
             try await db.incrementTotalPlayTime(songId: videoId, playTimeMs: delta)
+            if let eventId = recordedEventId {
+                try await db.write { db in
+                    try db.execute(
+                        sql: "UPDATE event SET play_time = MAX(play_time, ?) WHERE id = ?",
+                        arguments: [elapsedMs, eventId]
+                    )
+                }
+            }
             bankedPlayTimeMs = elapsedMs
             return delta
         } catch {
@@ -196,10 +206,17 @@ actor PlaybackStateService {
         Log.playbackState.debug("Recording playback videoId=\(videoId) playTimeMs=\(playTimeMs)")
         await ensureSongEntity(videoId: videoId)
         do {
+            var insertedEventId: Int64?
             try await db.write { db in
-                var event = Event(id: nil, songId: videoId, timestamp: Date(), playTime: playTimeMs)
-                event = try event.inserted(db, onConflict: .ignore)
-                Log.playbackState.debug("Local event recorded id=\(event.id ?? 0)")
+                let event = Event(id: nil, songId: videoId, timestamp: Date(), playTime: playTimeMs)
+                try event.insert(db, onConflict: .ignore)
+                if db.changesCount > 0 {
+                    insertedEventId = db.lastInsertedRowID
+                }
+                Log.playbackState.debug("Local event recorded id=\(insertedEventId ?? 0)")
+            }
+            if let insertedEventId {
+                recordedEventId = insertedEventId
             }
 
             let now = Date()
@@ -244,6 +261,8 @@ actor PlaybackStateService {
         accumulatedPlayTimeMs = 0
         isTracking = false
         isPaused = false
+        hasRecordedPlayback = false
+        recordedEventId = nil
         bankedPlayTimeMs = 0
     }
 }

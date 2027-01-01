@@ -80,7 +80,8 @@ struct MiniPlayerBarView: View {
                 content
                     .clipShape(Capsule())
                     .audiaGlassCapsule()
-                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.45 : 0.13), radius: 16, y: 6)
+                    .environment(\.colorScheme, effectiveColorScheme)
+                    .shadow(color: Color.black.opacity(effectiveColorScheme == .dark ? 0.45 : 0.13), radius: 16, y: 6)
                     .padding(.horizontal, 16)
             }
         }

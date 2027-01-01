@@ -4,6 +4,7 @@
 //
 
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
@@ -14,9 +15,15 @@ struct SettingsView: View {
     @ObservedObject private var macUpdater = MacAppUpdater.shared
     #endif
     @State private var storageBytes: Int64 = 0
+    @State private var smartCacheBytes: Int64 = 0
     @State private var trackCount = 0
     @State private var showCleanupConfirmation = false
     @State private var isCleaningUp = false
+    @State private var backupExportURL: URL?
+    @State private var showBackupImporter = false
+    @State private var backupStatusMessage: String?
+    @State private var showBackupStatus = false
+    @State private var isWorkingBackup = false
 
     private var storageLabel: String {
         ByteCountFormatter.string(fromByteCount: storageBytes, countStyle: .file)
@@ -172,6 +179,43 @@ struct SettingsView: View {
                     SettingsToggleRow("Auto-Download on Like", icon: "heart.fill", isOn: $settings.autoDownloadOnLike)
                     SettingsToggleRow("Auto-Download New Episodes", icon: "antenna.radiowaves.left.and.right", isOn: $settings.autoDownloadNewEpisodes)
                     SettingsToggleRow("Remove Played Episode Downloads", icon: "trash", isOn: $settings.removePlayedEpisodeDownloads)
+                    SettingsToggleRow("Smart Auto-Cache", icon: "bolt.horizontal.circle", isOn: $settings.smartCacheEnabled)
+                    if settings.smartCacheEnabled {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("Smart Cache Limit")
+                                    .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 15, weight: .medium))
+                                Spacer()
+                                Text("\(settings.smartCacheLimitMB) MB")
+                                    .font(.satoshi(size: 13, weight: .semibold))
+                                    .foregroundStyle(AudiaTheme.textSecondary)
+                            }
+                            Slider(
+                                value: Binding(
+                                    get: { Double(settings.smartCacheLimitMB) },
+                                    set: { settings.smartCacheLimitMB = Int($0.rounded()) }
+                                ),
+                                in: 100...2000,
+                                step: 100
+                            )
+                        }
+                        .padding(.vertical, 2)
+
+                        Button {
+                            downloadManager.clearSmartCache()
+                            downloadManager.pruneSmartCacheIfNeeded()
+                            smartCacheBytes = 0
+                        } label: {
+                            HStack {
+                                SettingsIconLabel(title: "Clear Smart Cache", icon: "arrow.counterclockwise")
+                                Spacer()
+                                Text(ByteCountFormatter.string(fromByteCount: smartCacheBytes, countStyle: .file))
+                                    .font(.satoshi(size: 13))
+                                    .foregroundStyle(AudiaTheme.textSecondary)
+                            }
+                        }
+                        .disabled(smartCacheBytes == 0)
+                    }
 
                     Button(action: {
                         showCleanupConfirmation = true
@@ -198,6 +242,41 @@ struct SettingsView: View {
                     sectionFooter("The storage limit applies to new downloads. Played episode cleanup runs when an episode finishes.")
                 }
                 .id("downloads")
+
+                Section {
+                    Button {
+                        Task {
+                            isWorkingBackup = true
+                            do {
+                                backupExportURL = try await BackupService.exportBackup()
+                            } catch {
+                                backupStatusMessage = "Export failed: \(error.localizedDescription)"
+                                showBackupStatus = true
+                            }
+                            isWorkingBackup = false
+                        }
+                    } label: {
+                        HStack {
+                            SettingsIconLabel(title: "Export Backup (JSON)", icon: "square.and.arrow.up")
+                            Spacer()
+                            if isWorkingBackup {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
+                    }
+                    .disabled(isWorkingBackup)
+
+                    Button {
+                        showBackupImporter = true
+                    } label: {
+                        SettingsIconLabel(title: "Restore from Backup", icon: "square.and.arrow.down")
+                    }
+                    .disabled(isWorkingBackup)
+                } header: {
+                    sectionHeader("Backup & Restore")
+                } footer: {
+                    sectionFooter("Saves your playlists, liked songs, and listening history to a single JSON file you can restore anytime.")
+                }
 
                 Section {
                     SettingsToggleRow("Share Audia Links", icon: "square.and.arrow.up", isOn: $settings.shareAudiaLink)
@@ -322,10 +401,58 @@ struct SettingsView: View {
         .onChange(of: downloadManager.persistedDownloadCount) { _ in
             Task { await refreshStats() }
         }
+        .sheet(isPresented: Binding(
+            get: { backupExportURL != nil },
+            set: { if !$0 { backupExportURL = nil } }
+        )) {
+            if let url = backupExportURL {
+                BackupShareSheet(url: url)
+            }
+        }
+        .fileImporter(
+            isPresented: $showBackupImporter,
+            allowedContentTypes: [.json],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                Task {
+                    isWorkingBackup = true
+                    do {
+                        let summary = try await BackupService.importBackup(from: url)
+                        backupStatusMessage = "Restored \(summary.playlistsImported) playlists, \(summary.likedRestored) liked songs, and \(summary.historyEventsImported) history plays."
+                    } catch {
+                        backupStatusMessage = "Restore failed: \(error.localizedDescription)"
+                    }
+                    isWorkingBackup = false
+                    showBackupStatus = true
+                }
+            case .failure(let error):
+                backupStatusMessage = "Could not open backup: \(error.localizedDescription)"
+                showBackupStatus = true
+            }
+        }
+        .alert("Backup & Restore", isPresented: $showBackupStatus) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(backupStatusMessage ?? "")
+        }
     }
 
     private func refreshStats() async {
         storageBytes = await downloadManager.totalStorageBytes()
+        smartCacheBytes = downloadManager.smartCacheByteCount()
         trackCount = downloadManager.persistedDownloadCount
     }
+}
+
+private struct BackupShareSheet: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

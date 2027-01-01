@@ -432,9 +432,9 @@ final class NativeAudioEngine {
     private let graphFormat = AVAudioFormat(
         commonFormat: .pcmFormatFloat32,
         sampleRate: NativeAudioEngine.engineSampleRate,
-        channels: 2,
-        interleaved: false
-    )!
+        interleaved: false,
+        channelLayout: AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_Stereo)!
+    )
 
     private let decodeQueue = DispatchQueue(label: "com.akshayysk.NativeAudioEngine.decode", qos: .userInitiated)
     private var activeGeneration = 0
@@ -559,20 +559,34 @@ final class NativeAudioEngine {
         engine.connect(timePitch, to: eqNode, format: graphFormat)
         engine.connect(eqNode, to: peakLimiter, format: graphFormat)
         engine.connect(peakLimiter, to: engine.mainMixerNode, format: graphFormat)
+        engine.mainMixerNode.pan = 0.0
 
         configurePeakLimiter()
     }
 
     private func configurePeakLimiter() {
         let au = peakLimiter.audioUnit
-        AudioUnitSetParameter(au, kLimiterParam_AttackTime, kAudioUnitScope_Global, 0, 0.002, 0)
-        AudioUnitSetParameter(au, kLimiterParam_DecayTime, kAudioUnitScope_Global, 0, 0.05, 0)
+        // Transparent mastering safety-net settings (avoids 2ms/50ms pumping on loud masters).
+        AudioUnitSetParameter(au, kLimiterParam_AttackTime, kAudioUnitScope_Global, 0, 0.012, 0)
+        AudioUnitSetParameter(au, kLimiterParam_DecayTime, kAudioUnitScope_Global, 0, 0.120, 0)
         AudioUnitSetParameter(au, kLimiterParam_PreGain, kAudioUnitScope_Global, 0, 0.0, 0)
+        peakLimiter.bypass = true
     }
 
     private static func qToOctaveBandwidth(_ q: Double) -> Double {
         let inv2Q = 1.0 / (2.0 * max(0.2, q))
         return (2.0 / log(2.0)) * asinh(inv2Q)
+    }
+
+    func logRouteDiagnostics(context: String) {
+        let outFmt = engine.outputNode.outputFormat(forBus: 0)
+        let mixFmt = engine.mainMixerNode.outputFormat(forBus: 0)
+        Log.player.info(
+            "AUDIO_GRAPH [\(context)] outCh=\(outFmt.channelCount) outSR=\(Int(outFmt.sampleRate)) " +
+            "mixCh=\(mixFmt.channelCount) mixSR=\(Int(mixFmt.sampleRate)) " +
+            "srcCh=\(graphFormat.channelCount) running=\(engine.isRunning) " +
+            "eqBypass=\(eqNode.bypass) limBypass=\(peakLimiter.bypass) tpBypass=\(timePitch.bypass)"
+        )
     }
 
     private func observeEngineConfigChanges() {
@@ -583,9 +597,11 @@ final class NativeAudioEngine {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                self.logRouteDiagnostics(context: "configChange-before")
                 if self.isPlaying && !self.engine.isRunning {
                     self.startEngineIfNeeded()
                 }
+                self.logRouteDiagnostics(context: "configChange-after")
             }
         }
     }
@@ -596,6 +612,7 @@ final class NativeAudioEngine {
         do {
             engine.prepare()
             try engine.start()
+            logRouteDiagnostics(context: "start")
             return true
         } catch {
             Log.player.error("AVAudioEngine start failed: \(error.localizedDescription)")
@@ -813,9 +830,9 @@ final class NativeAudioEngine {
         }
 
         if eqEnabled {
-            // Keep gentle headroom (up to -3.5 dB) since Apple's PeakLimiter catches transients cleanly.
+            // Apply full recommended pre-EQ headroom so boosted bands never clip or slam the limiter.
             let rawHeadroom = EqualizerDSP.recommendedHeadroomDb(gains: gains, sampleRate: Self.engineSampleRate)
-            totalGlobalDb -= min(3.5, rawHeadroom * 0.65)
+            totalGlobalDb -= rawHeadroom
             totalGlobalDb += preampDb
 
             for index in equalizerFrequencies.indices {
@@ -850,6 +867,9 @@ final class NativeAudioEngine {
         let clampedGlobal = Float(max(-24.0, min(12.0, totalGlobalDb)))
         eqNode.globalGain = clampedGlobal
         eqNode.bypass = !(eqEnabled || abs(clampedGlobal) > 0.05 || spatialMode == .concertHall)
+        // Bypass PeakLimiter completely when no EQ/positive boost is active for bit-exact stereo output.
+        let needsLimiter = eqEnabled || clampedGlobal > 0.05 || spatialMode != .off
+        peakLimiter.bypass = !needsLimiter
 
         let modeInt: Int
         switch spatialMode {
@@ -1056,7 +1076,91 @@ final class NativeAudioEngine {
             return true
         }
 
+        var loggedDecodeFormat = false
+        var loggedLRStats = false
+        var statSamples = 0
+        var statSumL2 = 0.0
+        var statSumR2 = 0.0
+        var statSumD2 = 0.0
+        var outPlanes: [UnsafeMutablePointer<UInt8>?] = [
+            UnsafeMutableRawPointer(scratchL).assumingMemoryBound(to: UInt8.self),
+            UnsafeMutableRawPointer(scratchR).assumingMemoryBound(to: UInt8.self)
+        ]
+
+        func pushStereoToRing(left: UnsafePointer<Float>, right: UnsafePointer<Float>, count: Int) {
+            if !loggedLRStats && count > 0 {
+                let sampleCount = min(count, 48_000 - statSamples)
+                for i in 0..<sampleCount {
+                    let l = Double(left[i])
+                    let r = Double(right[i])
+                    statSumL2 += l * l
+                    statSumR2 += r * r
+                    let d = l - r
+                    statSumD2 += d * d
+                }
+                statSamples += sampleCount
+                if statSamples >= 48_000 {
+                    loggedLRStats = true
+                    let n = Double(statSamples)
+                    let rmsL = sqrt(statSumL2 / n)
+                    let rmsR = sqrt(statSumR2 / n)
+                    let rmsD = sqrt(statSumD2 / n)
+                    Log.player.info(
+                        "DECODE_LR samples=\(statSamples) rmsL=\(String(format: "%.4f", rmsL)) " +
+                        "rmsR=\(String(format: "%.4f", rmsR)) rmsDiff=\(String(format: "%.4f", rmsD))"
+                    )
+                }
+            }
+            var offset = 0
+            samplesWritten += Int64(count)
+            while offset < count && !session.cancelled.load(ordering: .acquiring) {
+                if session.pendingSeek.load(ordering: .acquiring) >= 0 { break }
+                let written = dsp.ring.write(
+                    leftSrc: left + offset,
+                    rightSrc: right + offset,
+                    count: count - offset
+                )
+                offset += written
+                if offset < count {
+                    dsp.waitForDecoder(session: session, interval: 0.05) {
+                        dsp.ring.availableToWrite > 0
+                    }
+                }
+            }
+        }
+
         func writeDecodedFrame(_ frame: UnsafeMutablePointer<AVFrame>) {
+            let inRate = frame.pointee.sample_rate > 0 ? frame.pointee.sample_rate : dec.pointee.sample_rate
+            let inFmt = AVSampleFormat(rawValue: frame.pointee.format)
+            let inCh = frame.pointee.ch_layout.nb_channels > 0
+                ? frame.pointee.ch_layout.nb_channels
+                : dec.pointee.ch_layout.nb_channels
+            let nbSamples = Int(frame.pointee.nb_samples)
+            guard nbSamples > 0 else { return }
+
+            let isDirectStereoFLTP = inFmt == AV_SAMPLE_FMT_FLTP
+                && inRate == Int32(NativeAudioEngine.engineSampleRate)
+                && inCh == 2
+
+            if !loggedDecodeFormat {
+                loggedDecodeFormat = true
+                Log.player.info(
+                    "DECODE_FMT codec=\(codec.pointee.name.map { String(cString: $0) } ?? "?") " +
+                    "sr=\(inRate) ch=\(inCh) fmt=\(inFmt.rawValue) directStereo=\(isDirectStereoFLTP)"
+                )
+            }
+
+            // Bit-exact fast path for native 48 kHz planar float stereo (e.g. YouTube Opus itag=251).
+            if isDirectStereoFLTP,
+               let ext = frame.pointee.extended_data,
+               let rawL = ext[0],
+               let rawR = ext[1] {
+                let ptrL = UnsafeRawPointer(rawL).assumingMemoryBound(to: Float.self)
+                let ptrR = UnsafeRawPointer(rawR).assumingMemoryBound(to: Float.self)
+                pushStereoToRing(left: ptrL, right: ptrR, count: nbSamples)
+                return
+            }
+
             guard ensureResampler(for: frame), let swr = swrCtx else { return }
 
             let maxOut = Int(av_rescale_rnd(
@@ -1068,37 +1172,13 @@ final class NativeAudioEngine {
             let outSamples = min(scratchCap, max(0, maxOut))
             guard outSamples > 0 else { return }
 
-            var outPtrs: (UnsafeMutablePointer<UInt8>?, UnsafeMutablePointer<UInt8>?) = (
-                UnsafeMutableRawPointer(scratchL).assumingMemoryBound(to: UInt8.self),
-                UnsafeMutableRawPointer(scratchR).assumingMemoryBound(to: UInt8.self)
-            )
-            let converted: Int32 = withUnsafeMutablePointer(to: &outPtrs) { tuplePtr in
-                tuplePtr.withMemoryRebound(to: UnsafeMutablePointer<UInt8>?.self, capacity: 2) { outArr in
-                    withUnsafePointer(to: frame.pointee.extended_data) { _ in
-                        let inPtr = UnsafePointer<UnsafePointer<UInt8>?>(OpaquePointer(frame.pointee.extended_data))
-                        return swr_convert(swr, outArr, Int32(outSamples), inPtr, frame.pointee.nb_samples)
-                    }
-                }
+            let converted: Int32 = outPlanes.withUnsafeMutableBufferPointer { outBuf in
+                let inPtr = UnsafePointer<UnsafePointer<UInt8>?>(OpaquePointer(frame.pointee.extended_data))
+                return swr_convert(swr, outBuf.baseAddress, Int32(outSamples), inPtr, frame.pointee.nb_samples)
             }
             guard converted > 0 else { return }
 
-            var offset = 0
-            let total = Int(converted)
-            samplesWritten += Int64(total)
-            while offset < total && !session.cancelled.load(ordering: .acquiring) {
-                if session.pendingSeek.load(ordering: .acquiring) >= 0 { break }
-                let written = dsp.ring.write(
-                    leftSrc: scratchL + offset,
-                    rightSrc: scratchR + offset,
-                    count: total - offset
-                )
-                offset += written
-                if offset < total {
-                    dsp.waitForDecoder(session: session, interval: 0.05) {
-                        dsp.ring.availableToWrite > 0
-                    }
-                }
-            }
+            pushStereoToRing(left: scratchL, right: scratchR, count: Int(converted))
         }
 
         var reachedEOF = false

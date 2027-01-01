@@ -5,6 +5,7 @@
 
 import SwiftUI
 import GRDB
+import UniformTypeIdentifiers
 
 struct LibraryView: View {
     @EnvironmentObject private var settings: SettingsStore
@@ -16,6 +17,9 @@ struct LibraryView: View {
     @State private var isLoading = true
     @State private var selectedFilter: LibraryFilter?
     @State private var showCreateDialog = false
+    @State private var showPlaylistFileImporter = false
+    @State private var importFileMessage = ""
+    @State private var showImportFileAlert = false
     @State private var playlistToDelete: PlaylistEntity?
     @State private var playlistSongIDs: [String: [String]] = [:]
     @AppStorage("macPinnedLibraryIDs") private var pinnedIDsRaw = ""
@@ -38,6 +42,7 @@ struct LibraryView: View {
             AutoPlaylistInfo(id: "downloads", title: "Downloads", icon: "arrow.down.circle.fill",
                              subtitle: downloadsSubtitle, route: nil, detailRoute: .downloads),
             AutoPlaylistInfo(id: "top50", title: "My top 50", icon: "chart.line.uptrend.xyaxis", subtitle: "Your most played tracks", route: .topSongs(limit: 50)),
+            AutoPlaylistInfo(id: "recap", title: "Listening Recap", icon: "sparkles.rectangle.stack.fill", subtitle: "Your stats & shareable card", route: nil, detailRoute: .recap),
             AutoPlaylistInfo(id: "podcasts", title: "Podcasts", icon: "asset:PodcastIconFill", subtitle: podcastsSubtitle, route: nil, detailRoute: .podcastLibrary)
         ]
     }
@@ -88,10 +93,45 @@ struct LibraryView: View {
                 if showCreateDialog {
                     CreatePlaylistDialog(
                         isPresented: $showCreateDialog,
+                        onImportFile: {
+                            showCreateDialog = false
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(250))
+                                showPlaylistFileImporter = true
+                            }
+                        },
                         onCreated: { await loadContent() }
                     )
                     .transition(.scale(scale: 0.9).combined(with: .opacity))
                 }
+            }
+            .fileImporter(
+                isPresented: $showPlaylistFileImporter,
+                allowedContentTypes: [.json],
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    guard let url = urls.first else { return }
+                    Task {
+                        do {
+                            let imported = try await PlaylistShareService.importPlaylistFile(from: url)
+                            await loadContent()
+                            importFileMessage = "Imported \"\(imported.title)\" (\(imported.count) \(imported.count == 1 ? "song" : "songs"))."
+                        } catch {
+                            importFileMessage = error.localizedDescription
+                        }
+                        showImportFileAlert = true
+                    }
+                case .failure(let error):
+                    importFileMessage = "Could not open file: \(error.localizedDescription)"
+                    showImportFileAlert = true
+                }
+            }
+            .alert("Playlist Import", isPresented: $showImportFileAlert) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(importFileMessage)
             }
             .animation(.spring(response: 0.4, dampingFraction: 0.8), value: showCreateDialog)
             .onReceive(NotificationCenter.default.publisher(for: .libraryPlaylistsUpdated)) { _ in
@@ -528,11 +568,31 @@ struct LibraryView: View {
                 Label("Add to Queue", systemImage: "text.badge.plus")
             }
 
-            Button {
-                if let shareUrl = URL.playlistShareURL(id: playlist.id) {
-                    presentShareSheet(items: [shareUrl])
-                } else {
-                    presentShareSheet(items: [playlist.name])
+            Menu {
+                Button {
+                    Task {
+                        let songs = await fetchPlaylistSongs(for: playlist)
+                        PlaylistShareService.presentLinkShare(
+                            playlistId: playlist.id,
+                            title: playlist.name,
+                            songs: songs
+                        )
+                    }
+                } label: {
+                    Label("Share Link", systemImage: "link")
+                }
+
+                Button {
+                    Task {
+                        let songs = await fetchPlaylistSongs(for: playlist)
+                        guard !songs.isEmpty else { return }
+                        PlaylistShareService.presentFileShare(
+                            title: playlist.name,
+                            songs: songs
+                        )
+                    }
+                } label: {
+                    Label("Export Playlist File", systemImage: "doc.badge.arrow.up")
                 }
             } label: {
                 Label("Share", systemImage: "square.and.arrow.up")
@@ -950,6 +1010,7 @@ struct CreatePlaylistDialog: View {
     @Binding var isPresented: Bool
     var prefilledLink: String? = nil
     var initialTab: PlaylistDialogTab = .create
+    var onImportFile: (() -> Void)? = nil
     let onCreated: () async -> Void
 
     @State private var selectedTab: PlaylistDialogTab = .create
@@ -962,6 +1023,7 @@ struct CreatePlaylistDialog: View {
     // Import state
     @State private var linkText = ""
     @State private var detectedType: PlaylistLinkType?
+    @State private var detectedWatchVideos: (title: String, videoIds: [String])?
     @State private var previewInfo: PlaylistPreviewInfo?
     @State private var isPreviewLoading = false
     @State private var isImporting = false
@@ -976,11 +1038,13 @@ struct CreatePlaylistDialog: View {
         isPresented: Binding<Bool>,
         prefilledLink: String? = nil,
         initialTab: PlaylistDialogTab = .create,
+        onImportFile: (() -> Void)? = nil,
         onCreated: @escaping () async -> Void
     ) {
         self._isPresented = isPresented
         self.prefilledLink = prefilledLink
         self.initialTab = initialTab
+        self.onImportFile = onImportFile
         self._selectedTab = State(initialValue: prefilledLink != nil ? .importLink : initialTab)
         self._linkText = State(initialValue: prefilledLink ?? "")
         self.onCreated = onCreated
@@ -1135,6 +1199,7 @@ struct CreatePlaylistDialog: View {
                     Button {
                         linkText = ""
                         detectedType = nil
+                        detectedWatchVideos = nil
                         previewInfo = nil
                         previewTask?.cancel()
                     } label: {
@@ -1172,7 +1237,14 @@ struct CreatePlaylistDialog: View {
 
             // Detected Badge / Hint
             HStack(spacing: 6) {
-                if let detected = detectedType {
+                if let shared = detectedWatchVideos {
+                    Image(systemName: "play.rectangle.fill")
+                        .font(.satoshi(size: 12, weight: .semibold))
+                        .foregroundColor(.red)
+                    Text("Shared Playlist • \(shared.videoIds.count) \(shared.videoIds.count == 1 ? "song" : "songs")")
+                        .font(.satoshi(.caption, weight: .semibold))
+                        .foregroundColor(.red)
+                } else if let detected = detectedType {
                     Image(systemName: detected.systemIcon)
                         .font(.satoshi(size: 12, weight: .semibold))
                         .foregroundColor(detected.serviceName == "Spotify" ? .green : .red)
@@ -1183,13 +1255,39 @@ struct CreatePlaylistDialog: View {
                     Image(systemName: "info.circle")
                         .font(.satoshi(size: 12))
                         .foregroundColor(AudiaTheme.textSecondary)
-                    Text("Paste link from YouTube Music or Spotify")
+                    Text("Paste link from Audia, YouTube Music, or Spotify")
                         .font(.satoshi(.caption))
                         .foregroundColor(AudiaTheme.textSecondary)
                 }
                 Spacer()
             }
             .padding(.horizontal, 26)
+
+            if let onImportFile, !isImporting {
+                Button {
+                    onImportFile()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "doc.badge.plus")
+                            .font(.satoshi(size: 13, weight: .semibold))
+                        Text("Import Playlist File (.json)")
+                            .font(.satoshi(.subheadline, weight: .semibold))
+                    }
+                    .foregroundColor(AudiaTheme.textPrimary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(AudiaTheme.surfaceVariant)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(AudiaTheme.surfaceBorder, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 24)
+            }
 
             // Playlist preview card
             if isPreviewLoading {
@@ -1317,7 +1415,7 @@ struct CreatePlaylistDialog: View {
                 .buttonStyle(.plain)
                 .disabled(!canCreate || isCreating)
             } else {
-                let canImport = detectedType != nil && !isImporting
+                let canImport = (detectedType != nil || detectedWatchVideos != nil) && !isImporting
                 Button(action: {
                     Task { await startImport() }
                 }, label: {
@@ -1351,11 +1449,22 @@ struct CreatePlaylistDialog: View {
         error = nil
         guard !trimmed.isEmpty else {
             detectedType = nil
+            detectedWatchVideos = nil
             previewInfo = nil
             previewTask?.cancel()
             return
         }
 
+        if let url = URL(string: trimmed),
+           let shared = PlaylistShareService.parseWatchVideosURL(url) {
+            detectedType = nil
+            detectedWatchVideos = shared
+            previewInfo = nil
+            previewTask?.cancel()
+            return
+        }
+
+        detectedWatchVideos = nil
         if let detected = PlaylistLinkParser.parse(trimmed) {
             detectedType = detected
             previewTask?.cancel()
@@ -1383,6 +1492,32 @@ struct CreatePlaylistDialog: View {
     }
 
     private func startImport() async {
+        if let shared = detectedWatchVideos {
+            isImporting = true
+            error = nil
+            importProgress = 0.05
+            importStatus = "Looking up tracks..."
+            do {
+                let customTitle = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                let title = customTitle.isEmpty ? shared.title : customTitle
+                _ = try await PlaylistShareService.resolveAndImportWatchVideos(
+                    title: title,
+                    videoIds: shared.videoIds
+                ) { progress, status in
+                    Task { @MainActor in
+                        self.importProgress = progress
+                        self.importStatus = status
+                    }
+                }
+                await onCreated()
+                isPresented = false
+            } catch {
+                self.error = error
+            }
+            isImporting = false
+            return
+        }
+
         guard detectedType != nil else { return }
         isImporting = true
         error = nil

@@ -5,6 +5,7 @@
 
 import Combine
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ContentView: View {
     @Environment(\.colorScheme) private var colorScheme
@@ -444,13 +445,13 @@ struct ContentView: View {
                         PodcastMiniPlayerBar { openPlayer(podcast: true, inPane: inPane) }
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else if nowPlaying.isBarPresented {
-                        MiniPlayerBarView(
-                            overrideColorScheme: router.isImmersiveDetailActive
-                                ? (router.activeDetailColorScheme ?? .dark)
-                                : colorScheme
-                        ) {
+                        let miniScheme: ColorScheme = router.isImmersiveDetailActive
+                            ? (router.activeDetailColorScheme ?? .dark)
+                            : colorScheme
+                        MiniPlayerBarView(overrideColorScheme: miniScheme) {
                             openPlayer(podcast: false, inPane: inPane)
                         }
+                        .environment(\.colorScheme, miniScheme)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
 
@@ -675,6 +676,11 @@ private struct AudiaSidebar: View {
     let onSettings: () -> Void
     @Namespace private var pillNamespace
     @State private var hoveredItem: String?
+    #if targetEnvironment(macCatalyst)
+    @State private var sidebarPlaylists: [PlaylistEntity] = []
+    @State private var targetedPlaylistId: String?
+    @State private var dropFeedbackText: String?
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -719,10 +725,48 @@ private struct AudiaSidebar: View {
                     section("Search", icon: "magnifyingglass", selectedIcon: "magnifyingglass", index: 1)
                     section("Podcasts", icon: "mic", selectedIcon: "mic.fill", index: 2)
                     section("Library", icon: "rectangle.stack", selectedIcon: "rectangle.stack.fill", index: 3)
+
+                    #if targetEnvironment(macCatalyst)
+                    if !sidebarPlaylists.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text("Playlists")
+                                    .font(.satoshi(size: 10, weight: .bold))
+                                    .tracking(0.8)
+                                    .foregroundStyle(AudiaTheme.textSecondary.opacity(0.75))
+                                Spacer()
+                                if let dropFeedbackText {
+                                    Text(dropFeedbackText)
+                                        .font(.satoshi(size: 10, weight: .bold))
+                                        .foregroundStyle(AudiaTheme.primary)
+                                        .lineLimit(1)
+                                        .transition(.opacity)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.top, 14)
+                            .padding(.bottom, 2)
+
+                            ForEach(sidebarPlaylists, id: \.id) { playlist in
+                                sidebarPlaylistDropRow(playlist)
+                            }
+                        }
+                    }
+                    #endif
                 }
             }
             .scrollIndicators(.hidden)
             .accessibilityIdentifier("ipad-sidebar")
+            #if targetEnvironment(macCatalyst)
+            .task {
+                sidebarPlaylists = (try? await DatabaseService.shared.fetchPlaylists(limit: 20)) ?? []
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .libraryPlaylistsUpdated)) { _ in
+                Task {
+                    sidebarPlaylists = (try? await DatabaseService.shared.fetchPlaylists(limit: 20)) ?? []
+                }
+            }
+            #endif
 
             VStack(spacing: 4) {
                 if PlatformCapabilities.usesDesktopLayout {
@@ -800,6 +844,77 @@ private struct AudiaSidebar: View {
             }
         }
     }
+
+    #if targetEnvironment(macCatalyst)
+    private func sidebarPlaylistDropRow(_ playlist: PlaylistEntity) -> some View {
+        let isTargeted = targetedPlaylistId == playlist.id
+        let isHovered = hoveredItem == "pl-\(playlist.id)"
+        return Button {
+            AppRouter.shared.open(.playlist(playlistId: playlist.id))
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: isTargeted ? "plus.circle.fill" : "music.note.list")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(isTargeted ? AudiaTheme.primary : AudiaTheme.textSecondary)
+                    .frame(width: 20)
+                Text(playlist.name)
+                    .font(.satoshi(size: 12.5, weight: isTargeted ? .bold : .medium))
+                    .foregroundStyle(isTargeted ? AudiaTheme.textPrimary : AudiaTheme.textPrimary.opacity(0.86))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .background {
+                if isTargeted {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(AudiaTheme.primary.opacity(0.18))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(AudiaTheme.primary.opacity(0.65), lineWidth: 1)
+                        )
+                } else if isHovered {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            hoveredItem = hovering ? "pl-\(playlist.id)" : (hoveredItem == "pl-\(playlist.id)" ? nil : hoveredItem)
+        }
+        .onDrop(
+            of: [.plainText, .text],
+            isTargeted: Binding(
+                get: { targetedPlaylistId == playlist.id },
+                set: { targeted in
+                    if targeted {
+                        targetedPlaylistId = playlist.id
+                    } else if targetedPlaylistId == playlist.id {
+                        targetedPlaylistId = nil
+                    }
+                }
+            )
+        ) { providers in
+            AudiaSongDrag.loadString(from: providers) { payload in
+                guard let song = AudiaSongDrag.decodeSong(from: payload) else { return }
+                Task {
+                    await AudiaSongDrag.addSong(song, toPlaylistId: playlist.id)
+                    await MainActor.run {
+                        withAnimation { dropFeedbackText = "Added!" }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                            withAnimation {
+                                if dropFeedbackText == "Added!" { dropFeedbackText = nil }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #endif
 
     private func section(_ title: LocalizedStringKey, icon: String, selectedIcon: String, index: Int) -> some View {
         let isSelected = selectedTab == index && !isSettingsVisible

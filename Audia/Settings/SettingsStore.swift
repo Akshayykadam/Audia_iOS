@@ -292,6 +292,14 @@ final class SettingsStore: ObservableObject {
         didSet { Self.defaults.set(removePlayedEpisodeDownloads, forKey: Keys.removePlayedEpisodeDownloads) }
     }
 
+    @Published var smartCacheEnabled: Bool {
+        didSet { Self.defaults.set(smartCacheEnabled, forKey: Keys.smartCacheEnabled) }
+    }
+
+    @Published var smartCacheLimitMB: Int {
+        didSet { Self.defaults.set(smartCacheLimitMB, forKey: Keys.smartCacheLimitMB) }
+    }
+
     // MARK: - Sync
 
     @Published var syncArtists: Bool {
@@ -378,6 +386,8 @@ final class SettingsStore: ObservableObject {
         static let autoDownloadNewEpisodes = "settings.autoDownloadNewEpisodes"
         static let downloadLimitMB = "settings.downloadLimitMB"
         static let removePlayedEpisodeDownloads = "settings.removePlayedEpisodeDownloads"
+        static let smartCacheEnabled = "settings.smartCacheEnabled"
+        static let smartCacheLimitMB = "settings.smartCacheLimitMB"
         static let syncArtists = "settings.syncArtists"
         static let syncPlaylists = "settings.syncPlaylists"
         static let syncAlbums = "settings.syncAlbums"
@@ -462,6 +472,8 @@ final class SettingsStore: ObservableObject {
         autoDownloadNewEpisodes = Self.load(Keys.autoDownloadNewEpisodes, default: false)
         downloadLimitMB = Self.load(Keys.downloadLimitMB, default: 0)
         removePlayedEpisodeDownloads = Self.load(Keys.removePlayedEpisodeDownloads, default: false)
+        smartCacheEnabled = Self.load(Keys.smartCacheEnabled, default: false)
+        smartCacheLimitMB = Self.load(Keys.smartCacheLimitMB, default: 500)
         syncArtists = Self.load(Keys.syncArtists, default: true)
         syncPlaylists = Self.load(Keys.syncPlaylists, default: true)
         syncAlbums = Self.load(Keys.syncAlbums, default: true)

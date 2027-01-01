@@ -142,6 +142,12 @@ actor PlaybackManager {
         }()
         let effectiveThumbnail = counterpart?.thumbnailUrl ?? queueSong?.thumbnailUrl
 
+        if let queueSong, !queueVideoId.hasPrefix("local_") {
+            Task.detached(priority: .utility) {
+                await DownloadManager.shared.autoCacheIfNeeded(song: queueSong, streamUrl: result.streamUrl, mimeType: result.mimeType)
+            }
+        }
+
         await PlayerController.shared.play(
             url: result.streamUrl,
             title: effectiveTitle,

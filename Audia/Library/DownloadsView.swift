@@ -4,6 +4,7 @@
 //
 
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct DownloadsView: View {
     @EnvironmentObject private var settings: SettingsStore
@@ -15,6 +16,10 @@ struct DownloadsView: View {
     @State private var songs: [SongItem] = []
     @State private var podcastFilter: PodcastFilterSnapshot = .empty
     @State private var barProgress: CGFloat = 0
+    @State private var showAudioImporter = false
+    @State private var importMessage: String?
+    @State private var showImportAlert = false
+    @State private var isImporting = false
 
     private static let barFadeStart: CGFloat = 160
     private static let barFadeDistance: CGFloat = 60
@@ -52,6 +57,47 @@ struct DownloadsView: View {
         .sheet(isPresented: $showMoreSheet) {
             DownloadsMoreSheet(songs: songs)
         }
+        .fileImporter(
+            isPresented: $showAudioImporter,
+            allowedContentTypes: LocalAudioImporter.supportedTypes,
+            allowsMultipleSelection: true
+        ) { result in
+            switch result {
+            case .success(let urls):
+                Task { await handleImport(urls: urls) }
+            case .failure(let error):
+                importMessage = "Could not open file: \(error.localizedDescription)"
+                showImportAlert = true
+            }
+        }
+        .alert("Import Audio", isPresented: $showImportAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(importMessage ?? "")
+        }
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            guard PlatformCapabilities.usesDesktopLayout else { return false }
+            let group = DispatchGroup()
+            var urls: [URL] = []
+            let lock = NSLock()
+            for provider in providers {
+                group.enter()
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                    defer { group.leave() }
+                    if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+                        lock.lock(); urls.append(url); lock.unlock()
+                    } else if let url = item as? URL {
+                        lock.lock(); urls.append(url); lock.unlock()
+                    }
+                }
+            }
+            group.notify(queue: .main) {
+                if !urls.isEmpty {
+                    Task { await handleImport(urls: urls) }
+                }
+            }
+            return true
+        }
         .task {
             podcastFilter = await DatabaseService.shared.fetchPodcastFilterSnapshot()
             if !downloadManager.isLoaded {
@@ -69,12 +115,36 @@ struct DownloadsView: View {
     }
 
     private var emptyView: some View {
-        AudiaUnavailableView {
-            Label("No Downloads Yet", systemImage: "arrow.down.circle")
-        } description: {
-            Text("Save songs for offline listening from the player menu, or enable auto-download when you like a track.")
+        VStack(spacing: 16) {
+            AudiaUnavailableView {
+                Label("No Downloads Yet", systemImage: "arrow.down.circle")
+            } description: {
+                Text("Save songs for offline listening, or import local MP3, FLAC, M4A, or WAV files.")
+            }
+
+            Button {
+                showAudioImporter = true
+            } label: {
+                Label("Import Audio Files", systemImage: "plus.circle.fill")
+                    .font(.satoshi(size: 15, weight: .semibold))
+            }
+            .buttonStyle(.borderedProminent)
         }
         .miniPlayerTracksScroll()
+    }
+
+    private func handleImport(urls: [URL]) async {
+        isImporting = true
+        let summary = await LocalAudioImporter.importFiles(from: urls)
+        isImporting = false
+        podcastFilter = await DatabaseService.shared.fetchPodcastFilterSnapshot()
+        songs = tracks.map { SongItem(entity: $0) }
+        if summary.failedCount == 0 {
+            importMessage = "Imported \(summary.importedCount) audio \(summary.importedCount == 1 ? "file" : "files")."
+        } else {
+            importMessage = "Imported \(summary.importedCount) \(summary.importedCount == 1 ? "file" : "files") (\(summary.failedCount) skipped or unsupported)."
+        }
+        showImportAlert = true
     }
 
     private var contentView: some View {
@@ -151,6 +221,25 @@ struct DownloadsView: View {
                 .opacity(barProgress)
 
             Spacer(minLength: 0)
+
+            Button(action: { showAudioImporter = true }) {
+                ZStack {
+                    if isImporting {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "plus")
+                            .font(.satoshi(size: PlatformCapabilities.usesDesktopLayout ? 13 : 16, weight: .semibold))
+                            .foregroundStyle(AudiaTheme.textPrimary)
+                    }
+                }
+                .frame(width: PlatformCapabilities.usesDesktopLayout ? 30 : 40, height: PlatformCapabilities.usesDesktopLayout ? 30 : 40)
+                .audiaGlassCircle(isActive: false)
+                .frame(width: PlatformCapabilities.usesDesktopLayout ? 34 : 44, height: PlatformCapabilities.usesDesktopLayout ? 34 : 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isImporting)
+            .accessibilityLabel("Import audio files")
 
             Button(action: { showMoreSheet = true }) {
                 ZStack {

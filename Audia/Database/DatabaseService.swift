@@ -151,6 +151,38 @@ extension DatabaseService {
         }
     }
 
+    /// Inserts or merges a song and appends it to a local playlist mapping.
+    func addSongToPlaylist(_ song: SongItem, playlistId: String) async throws {
+        try await dbPool.write { db in
+            let existing = try SongEntity.fetchOne(db, key: song.videoId)
+            let entity = SongEntity.merging(
+                existing: existing,
+                id: song.videoId,
+                title: song.title,
+                artistName: song.artists.map(\.name).joined(separator: ", "),
+                albumName: song.album,
+                duration: song.duration,
+                thumbnailUrl: song.thumbnailUrl,
+                liked: existing?.liked ?? false
+            )
+            try entity.save(db)
+
+            let maxPos = try Int.fetchOne(
+                db,
+                sql: "SELECT MAX(position) FROM playlist_song_map WHERE playlist_id = ?",
+                arguments: [playlistId]
+            ) ?? -1
+
+            try db.execute(
+                sql: """
+                    INSERT OR IGNORE INTO playlist_song_map (playlist_id, song_id, position, set_video_id)
+                    VALUES (?, ?, ?, NULL)
+                    """,
+                arguments: [playlistId, song.videoId, maxPos + 1]
+            )
+        }
+    }
+
     func fetchAll<T: FetchableRecord & TableRecord & Sendable>(_ type: T.Type, sql: String, arguments: StatementArguments = []) async throws -> [T] {
         try await dbPool.read { db -> [T] in
             try type.fetchAll(db, sql: sql, arguments: arguments)

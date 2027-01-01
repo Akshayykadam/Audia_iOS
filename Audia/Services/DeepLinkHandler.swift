@@ -11,6 +11,19 @@ enum DeepLinkHandler {
 
     /// Handle incoming deep links (e.g. from Safari Web Extension, custom schemes, or clipboard).
     static func handle(url: URL) {
+        // 0. Handle shared Audia playlist files (.audia-playlist.json / .json)
+        if PlaylistShareService.isPlaylistFileURL(url) {
+            Task { @MainActor in
+                do {
+                    let result = try await PlaylistShareService.importPlaylistFile(from: url)
+                    AppRouter.shared.open(.playlist(playlistId: result.playlistId))
+                } catch {
+                    Log.libraryView.error("Failed to import playlist file deep link: \(error.localizedDescription)")
+                }
+            }
+            return
+        }
+
         let scheme = url.scheme?.lowercased()
 
         // 1. If scheme is audia or youtubemusic
@@ -78,9 +91,18 @@ enum DeepLinkHandler {
                 return true
             }
         case "playlist":
+            if let shared = PlaylistShareService.parseWatchVideosURL(url) {
+                importSharedWatchVideos(title: shared.title, videoIds: shared.videoIds)
+                return true
+            }
             let listId = components.queryItems?.first(where: { $0.name == "list" })?.value ?? url.lastPathComponent
             if !listId.isEmpty {
                 AppRouter.shared.open(.playlist(playlistId: listId))
+                return true
+            }
+        case "watch_videos":
+            if let shared = PlaylistShareService.parseWatchVideosURL(url) {
+                importSharedWatchVideos(title: shared.title, videoIds: shared.videoIds)
                 return true
             }
         case "watch":
@@ -169,6 +191,12 @@ enum DeepLinkHandler {
             return
         }
 
+        // 0.5 Check for universal watch_videos?video_ids=... playlist links
+        if let shared = PlaylistShareService.parseWatchVideosURL(url) {
+            importSharedWatchVideos(title: shared.title, videoIds: shared.videoIds)
+            return
+        }
+
         // 1. Check for single song (watch?v=...)
         if let videoId = components.queryItems?.first(where: { $0.name == "v" })?.value, !videoId.isEmpty {
             playVideo(id: videoId)
@@ -238,5 +266,19 @@ enum DeepLinkHandler {
         )
         PlaybackQueue.playSingleWithRadio(placeholder, log: Log.nowPlaying)
         AppRouter.shared.expandPlayer()
+    }
+
+    private static func importSharedWatchVideos(title: String, videoIds: [String]) {
+        Task { @MainActor in
+            do {
+                let result = try await PlaylistShareService.resolveAndImportWatchVideos(
+                    title: title,
+                    videoIds: videoIds
+                )
+                AppRouter.shared.open(.playlist(playlistId: result.playlistId))
+            } catch {
+                Log.libraryView.error("Failed to import shared watch_videos link: \(error.localizedDescription)")
+            }
+        }
     }
 }

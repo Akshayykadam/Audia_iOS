@@ -4,6 +4,7 @@
 //
 
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct FullPlayerView: View {
     let onCollapse: () -> Void
@@ -372,7 +373,7 @@ struct FullPlayerView: View {
 
     private var desktopQueuePreview: some View {
         let startIndex = max(0, np.queueIndex + 1)
-        let upcoming = Array(np.queueSongs.dropFirst(startIndex).prefix(4))
+        let upcoming = Array(np.queueSongs.dropFirst(startIndex).prefix(6))
         return VStack(alignment: .leading, spacing: 6) {
             Divider().padding(.bottom, 4)
             HStack {
@@ -383,8 +384,8 @@ struct FullPlayerView: View {
             }
             .padding(.bottom, 2)
             ForEach(Array(upcoming.enumerated()), id: \.offset) { offset, song in
+                let targetIndex = startIndex + offset
                 Button {
-                    let targetIndex = startIndex + offset
                     guard np.queueSongs.indices.contains(targetIndex) else { return }
                     Haptics.playTrack()
                     np.lastManualSkipTime = Date()
@@ -401,46 +402,94 @@ struct FullPlayerView: View {
                                 .font(.satoshi(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer(minLength: 0)
+                        if PlatformCapabilities.usesDesktopLayout {
+                            Image(systemName: "line.3.horizontal")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.secondary.opacity(0.55))
+                        }
                     }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 4)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(SongRowButtonStyle())
+                .onDrag {
+                    AudiaSongDrag.provider(forQueueIndex: targetIndex)
+                }
+                .onDrop(of: [.plainText, .text], isTargeted: nil) { providers in
+                    AudiaSongDrag.loadString(from: providers) { payload in
+                        Task { @MainActor in
+                            if let fromIndex = AudiaSongDrag.decodeQueueIndex(from: payload),
+                               fromIndex != targetIndex,
+                               np.queueSongs.indices.contains(fromIndex),
+                               np.queueSongs.indices.contains(targetIndex) {
+                                let dest = fromIndex < targetIndex ? targetIndex + 1 : targetIndex
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                    np.moveQueueSongs(from: IndexSet(integer: fromIndex), to: dest)
+                                }
+                            } else if let dropped = AudiaSongDrag.decodeSong(from: payload) {
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                    np.queueSongs.insert(dropped, at: min(targetIndex, np.queueSongs.count))
+                                    np.repairQueueIndex()
+                                    np.persistQueueState()
+                                }
+                            }
+                        }
+                    }
+                }
             }
             if upcoming.isEmpty {
-                Text("Add songs to your queue from any track menu.")
+                Text("Drag songs here or add from any track menu.")
                     .font(.satoshi(size: 12)).foregroundStyle(.secondary)
+                    .padding(.vertical, 6)
+            }
+        }
+        .onDrop(of: [.plainText, .text], isTargeted: nil) { providers in
+            AudiaSongDrag.loadString(from: providers) { payload in
+                guard let dropped = AudiaSongDrag.decodeSong(from: payload) else { return }
+                Task { @MainActor in
+                    let insertIndex = min(np.queueIndex + 1, np.queueSongs.count)
+                    np.queueSongs.insert(dropped, at: insertIndex)
+                    np.repairQueueIndex()
+                    np.persistQueueState()
+                }
             }
         }
     }
 
     private var sidebarTrackDetails: some View {
-        HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(np.title)
-                    .font(.satoshi(.title3, weight: .bold))
-                    .foregroundStyle(AudiaTheme.textPrimary)
-                    .lineLimit(PlatformCapabilities.usesDesktopLayout ? 2 : (showLyrics ? 2 : 3))
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Button(action: handleArtistTap) {
-                    Text(np.displayArtist)
-                        .font(.satoshi(.subheadline))
-                        .foregroundStyle(AudiaTheme.textSecondary)
-                        .lineLimit(2)
+        VStack(spacing: 5) {
+            ZStack(alignment: .trailing) {
+                VStack(spacing: 3) {
+                    Text(np.title)
+                        .font(.satoshi(.title3, weight: .bold))
+                        .foregroundStyle(AudiaTheme.textPrimary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(PlatformCapabilities.usesDesktopLayout ? 2 : (showLyrics ? 2 : 3))
                         .fixedSize(horizontal: false, vertical: true)
-                }
-                .buttonStyle(.plain)
-                .disabled(isResolvingArtist || np.displayArtist.isEmpty)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
 
-            NowPlayingPaneButton(title: isLiked ? "Unlike" : "Like", icon: isLiked ? "heart.fill" : "heart") {
-                guard let song = currentSongItem else { return }
-                Haptics.success()
-                Task { await likeStore.toggle(song: song) }
+                    Button(action: handleArtistTap) {
+                        Text(np.displayArtist)
+                            .font(.satoshi(.subheadline))
+                            .foregroundStyle(AudiaTheme.textSecondary)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isResolvingArtist || np.displayArtist.isEmpty)
+                }
+                .padding(.horizontal, 36)
+                .frame(maxWidth: .infinity, alignment: .center)
+
+                NowPlayingPaneButton(title: isLiked ? "Unlike" : "Like", icon: isLiked ? "heart.fill" : "heart") {
+                    guard let song = currentSongItem else { return }
+                    Haptics.success()
+                    Task { await likeStore.toggle(song: song) }
+                }
             }
+
+            MusicSleepTimerBadge(alignment: .center)
         }
     }
 
@@ -559,6 +608,11 @@ struct FullPlayerView: View {
 
             titleAndActionsRow
                 .padding(.horizontal, showLyrics ? 0 : horizontalPadding)
+
+            if !showLyrics {
+                MusicSleepTimerBadge(alignment: .leading)
+                    .padding(.horizontal, horizontalPadding)
+            }
 
             if showLyrics {
                 lyricsHeaderButtons

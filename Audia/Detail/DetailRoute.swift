@@ -18,6 +18,7 @@ enum DetailRoute: Hashable, Identifiable, Codable {
         case .podcastLibrary: return "podcast_library"
         case .autoPlaylist(let route): return "autoPlaylist_\(String(describing: route))"
         case .history: return "history"
+        case .recap: return "recap"
         case .settings: return "settings"
         case .equalizer: return "equalizer"
         case .downloads: return "downloads"
@@ -34,6 +35,7 @@ enum DetailRoute: Hashable, Identifiable, Codable {
     case podcastLibrary
     case autoPlaylist(AutoPlaylistRoute)
     case history
+    case recap
     case settings
     case equalizer
     case downloads
@@ -62,6 +64,8 @@ struct DetailRouteDestinationView: View {
             PlaylistDetailView(autoPlaylistRoute: autoRoute)
         case .history:
             HistoryScreenView()
+        case .recap:
+            ListeningRecapView()
         case .settings:
             SettingsView()
         case .equalizer:

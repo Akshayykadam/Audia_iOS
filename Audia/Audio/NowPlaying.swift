@@ -270,6 +270,9 @@ final class NowPlaying: ObservableObject {
     }
 
     func advanceGaplessly(from previousId: String, to nextId: String, isPlaying: Bool) -> Bool {
+        if MusicSleepTimer.shared.consumeEndOfSongIfNeeded() {
+            return true
+        }
         guard videoId == previousId, let song = gaplessNextSong, song.videoId == nextId else { return false }
         markFinishedTrack(previousId)
         isResolvingNext = false
@@ -351,6 +354,9 @@ final class NowPlaying: ObservableObject {
     }
 
     func playNext(automatic: Bool = false) {
+        if automatic && MusicSleepTimer.shared.consumeEndOfSongIfNeeded() {
+            return
+        }
         if !automatic && !SyncPlayManager.shared.isApplyingRemoteCommand,
            SyncPlayManager.shared.handleUserSkipNext() {
             return
@@ -710,8 +716,8 @@ final class NowPlaying: ObservableObject {
                     let pxHeight = artworkImage.size.height * artworkImage.scale
                     if !AlbumArtworkLookup.isSquareImage(artworkImage) {
                         upgradeVideoArtworkIfNeeded(videoId: videoId, thumbnailUrl: thumbnailUrl)
-                    } else if min(pxWidth, pxHeight) < 500 {
-                        // Older downloads embedded low-res thumbnails; upgrade from CDN if online.
+                    } else if min(pxWidth, pxHeight) < 900 {
+                        // Older downloads embedded low-res thumbnails; upgrade to 1200px from CDN if online.
                         loadThumbnailFromCDN(videoId: videoId, thumbnailUrl: thumbnailUrl, keepExistingOnMiss: true)
                     }
                 } else {

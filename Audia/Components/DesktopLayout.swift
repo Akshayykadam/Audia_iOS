@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Mac dimensions are independent of the touch layouts used on iPhone and iPad.
 enum DesktopLayout {
@@ -341,3 +342,68 @@ private enum MacResizeCursor {
     }
 }
 #endif
+
+// MARK: - Drag-and-Drop Payloads (Songs → Playlists / Queue)
+
+enum AudiaSongDrag {
+    static let songPrefix = "audia-song:"
+    static let queueIndexPrefix = "audia-queue-idx:"
+
+    static func provider(for song: SongItem) -> NSItemProvider {
+        guard let data = try? JSONEncoder().encode(song),
+              let json = String(data: data, encoding: .utf8) else {
+            return NSItemProvider(object: song.title as NSString)
+        }
+        return NSItemProvider(object: (songPrefix + json) as NSString)
+    }
+
+    static func provider(forQueueIndex index: Int) -> NSItemProvider {
+        NSItemProvider(object: "\(queueIndexPrefix)\(index)" as NSString)
+    }
+
+    static func loadString(from providers: [NSItemProvider], completion: @escaping @Sendable (String) -> Void) -> Bool {
+        guard let provider = providers.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else {
+            return false
+        }
+        provider.loadObject(ofClass: NSString.self) { obj, _ in
+            if let str = obj as? String {
+                completion(str)
+            }
+        }
+        return true
+    }
+
+    static func decodeSong(from payload: String) -> SongItem? {
+        guard payload.hasPrefix(songPrefix) else { return nil }
+        let json = String(payload.dropFirst(songPrefix.count))
+        guard let data = json.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(SongItem.self, from: data)
+    }
+
+    static func decodeQueueIndex(from payload: String) -> Int? {
+        guard payload.hasPrefix(queueIndexPrefix) else { return nil }
+        return Int(payload.dropFirst(queueIndexPrefix.count))
+    }
+
+    static func addSong(_ song: SongItem, toPlaylistId playlistId: String) async {
+        do {
+            try await DatabaseService.shared.addSongToPlaylist(song, playlistId: playlistId)
+            await MainActor.run {
+                NotificationCenter.default.post(name: .libraryPlaylistsUpdated, object: nil)
+            }
+        } catch {
+            Log.db.error("Drag-drop addSong failed: \(error.localizedDescription)")
+        }
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func macSongDraggable(_ song: SongItem) -> some View {
+        #if targetEnvironment(macCatalyst)
+        self.onDrag { AudiaSongDrag.provider(for: song) }
+        #else
+        self
+        #endif
+    }
+}

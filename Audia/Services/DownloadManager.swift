@@ -37,7 +37,7 @@ final class DownloadManager: ObservableObject {
     }
 
     private static let minimumAudioBytes = 8_192
-    private static let audioFileExtensions: Set<String> = ["m4a", "mka", "webm", "opus"]
+    private static let audioFileExtensions: Set<String> = ["m4a", "mka", "webm", "opus", "mp3", "flac", "wav", "aac", "aiff"]
 
     private let fileManager = FileManager.default
     private let pathMonitor = NWPathMonitor()
@@ -55,6 +55,13 @@ final class DownloadManager: ObservableObject {
         let base = AudiaStorage.dataDirectory
         return base.appendingPathComponent("Downloads", isDirectory: true)
     }
+
+    private var smartCacheDir: URL {
+        let base = AudiaStorage.dataDirectory
+        return base.appendingPathComponent("SmartCache", isDirectory: true)
+    }
+
+    private var smartCacheInflight: Set<String> = []
 
     private init() {
         pathMonitor.pathUpdateHandler = { [weak self] path in
@@ -489,6 +496,18 @@ extension DownloadManager {
             )
             downloads[videoId] = .completed
             await register(entity)
+            // Cache lyrics alongside offline tracks so lyrics work without internet.
+            let lyricTitle = song.title
+            let lyricArtist = artist
+            let lyricDuration = TimeInterval(song.duration)
+            Task.detached(priority: .utility) {
+                await LyricsService.shared.prefetchForOffline(
+                    videoId: videoId,
+                    title: lyricTitle,
+                    artist: lyricArtist,
+                    duration: lyricDuration
+                )
+            }
             lastReportedProgress.removeValue(forKey: videoId)
             let totalElapsed = CFAbsoluteTimeGetCurrent() - downloadStart
             Log.downloadManager.debug("DONE \(String(format: "%.1f", totalElapsed))s total: \(artist) - \(song.title)")
@@ -526,6 +545,11 @@ extension DownloadManager {
             downloadedAt: (try? url.resourceValues(forKeys: [.contentModificationDateKey])
                 .contentModificationDate) ?? Date()
         )
+        await register(entity)
+    }
+
+    func registerImportedTrack(_ entity: DownloadedTrackEntity) async {
+        downloads[entity.id] = .completed
         await register(entity)
     }
 
@@ -936,6 +960,10 @@ extension DownloadManager {
             DownloadedTrackEntity.self,
             key: videoId
         ) else {
+            if let cached = smartCacheURL(for: videoId) {
+                try? fileManager.setAttributes([.modificationDate: Date()], ofItemAtPath: cached.path)
+                return cached
+            }
             Log.downloadManager.debug("localURL: no DB entity for \(videoId)")
             return nil
         }
@@ -1159,6 +1187,101 @@ enum DownloadError: Error, LocalizedError {
             return "Could not convert this track for offline playback."
         case .storageLimitReached:
             return "Download storage limit reached. Free up space or raise the limit in Download Settings."
+        }
+    }
+}
+
+// MARK: - Smart Auto-Cache (Recently Played)
+
+extension DownloadManager {
+    func smartCacheURL(for videoId: String) -> URL? {
+        guard fileManager.fileExists(atPath: smartCacheDir.path) else { return nil }
+        let safe = Self.sanitizeFileName(videoId)
+        let prefix = "\(safe)."
+        guard let files = try? fileManager.contentsOfDirectory(
+            at: smartCacheDir,
+            includingPropertiesForKeys: [.fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else { return nil }
+        return files.first { url in
+            url.lastPathComponent.hasPrefix(prefix)
+                && Self.audioFileExtensions.contains(url.pathExtension.lowercased())
+                && ((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) >= Self.minimumAudioBytes
+        }
+    }
+
+    func smartCacheByteCount() -> Int64 {
+        guard let files = try? fileManager.contentsOfDirectory(
+            at: smartCacheDir,
+            includingPropertiesForKeys: [.fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else { return 0 }
+        return files.reduce(0) { sum, url in
+            sum + Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
+    }
+
+    func clearSmartCache() {
+        try? fileManager.removeItem(at: smartCacheDir)
+    }
+
+    func autoCacheIfNeeded(song: SongItem, streamUrl: String, mimeType: String) async {
+        let settings = SettingsStore.shared
+        guard settings.smartCacheEnabled, settings.smartCacheLimitMB > 0 else { return }
+        if settings.wifiOnlyDownloads && !isOnWiFi { return }
+        let videoId = song.videoId
+        guard !videoId.isEmpty, !videoId.hasPrefix("local_") else { return }
+        guard !isDownloaded(videoId: videoId),
+              smartCacheURL(for: videoId) == nil,
+              !smartCacheInflight.contains(videoId),
+              let url = URL(string: streamUrl) else { return }
+
+        smartCacheInflight.insert(videoId)
+        defer { smartCacheInflight.remove(videoId) }
+
+        try? fileManager.createDirectory(at: smartCacheDir, withIntermediateDirectories: true)
+        let ext = (mimeType.lowercased().contains("mp4a") || mimeType.lowercased().contains("aac")) ? "m4a" : "webm"
+        let safe = Self.sanitizeFileName(videoId)
+        let dest = smartCacheDir.appendingPathComponent("\(safe).\(ext)")
+        let temp = fileManager.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).\(ext)")
+        defer { try? fileManager.removeItem(at: temp) }
+
+        do {
+            try await downloadToFile(from: url, to: temp, videoId: videoId)
+            let size = (try? temp.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            guard size >= Self.minimumAudioBytes else { return }
+            if fileManager.fileExists(atPath: dest.path) {
+                try? fileManager.removeItem(at: dest)
+            }
+            try fileManager.moveItem(at: temp, to: dest)
+            pruneSmartCacheIfNeeded()
+        } catch {
+            try? fileManager.removeItem(at: dest)
+        }
+    }
+
+    func pruneSmartCacheIfNeeded() {
+        let limitBytes = Int64(max(0, SettingsStore.shared.smartCacheLimitMB)) * 1_000_000
+        guard limitBytes > 0 else { return }
+        let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
+        guard let urls = try? fileManager.contentsOfDirectory(
+            at: smartCacheDir,
+            includingPropertiesForKeys: keys,
+            options: [.skipsHiddenFiles]
+        ) else { return }
+
+        var entries = urls.compactMap { url -> (url: URL, size: Int64, date: Date)? in
+            guard let vals = try? url.resourceValues(forKeys: Set(keys)) else { return nil }
+            return (url, Int64(vals.fileSize ?? 0), vals.contentModificationDate ?? .distantPast)
+        }
+        var total = entries.reduce(Int64(0)) { $0 + $1.size }
+        guard total > limitBytes else { return }
+
+        entries.sort { $0.date < $1.date }
+        for entry in entries {
+            guard total > limitBytes else { break }
+            try? fileManager.removeItem(at: entry.url)
+            total -= entry.size
         }
     }
 }
